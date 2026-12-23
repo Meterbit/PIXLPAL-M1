@@ -22,7 +22,6 @@
 #include "mtb_engine.h"
 #include <ctime>
 #include <string>
-#include "NimBLEDevice.h"
 #include "mtb_usb_ota.h"
 //#include "esp_heap_caps.h"
 
@@ -309,7 +308,7 @@ void Mtb_Applications::mtb_App_Show_Mobile_UI(void){
 
     // ESP_LOGI(TAG, "Mobile UI Command: %s\n", mobileUICommand.c_str());
     
-    bleApplicationComSend(applicationID, mobileUICommand);
+    //MTB_CHECK bleApplicationComSend(applicationID, mobileUICommand);
 }
 
 void Mtb_Applications::actionOnPreviousApp(Mtb_Do_Prev_App_t dAction){
@@ -511,7 +510,7 @@ void mtb_Ble_App_Cmd_Respond_Success(const char* appID, uint8_t commandNumber, u
     doc["app_command"] = commandNumber;
     doc["response"] = response;
     serializeJson(doc, jsonString);
-    bleApplicationComSend(appID, jsonString);
+    //MTB_CHECK bleApplicationComSend(appID, jsonString);
 }
 
 void Mtb_Applications::mtb_App_Set_Ble_Comm_Fns(bleCom_Parser_Fns_Ptr Fn_0, bleCom_Parser_Fns_Ptr Fn_1, bleCom_Parser_Fns_Ptr Fn_2 , bleCom_Parser_Fns_Ptr Fn_3, bleCom_Parser_Fns_Ptr Fn_4, bleCom_Parser_Fns_Ptr Fn_5, bleCom_Parser_Fns_Ptr Fn_6, bleCom_Parser_Fns_Ptr Fn_7, bleCom_Parser_Fns_Ptr Fn_8, bleCom_Parser_Fns_Ptr Fn_9, bleCom_Parser_Fns_Ptr Fn_10, bleCom_Parser_Fns_Ptr Fn_11){

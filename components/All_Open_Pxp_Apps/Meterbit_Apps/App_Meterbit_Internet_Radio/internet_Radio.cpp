@@ -18,7 +18,6 @@
 #include "mtb_engine.h"
 #include "esp_heap_caps.h"
 #include <HTTPClient.h>
-#include "mtb_ble.h"
 
 static const char TAG[] = "INTERNET_RADIO";
 

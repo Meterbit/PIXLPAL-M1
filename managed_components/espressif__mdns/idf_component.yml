@@ -7,7 +7,7 @@ documentation: https://docs.espressif.com/projects/esp-protocols/mdns/docs/lates
 issues: https://github.com/espressif/esp-protocols/issues
 repository: git://github.com/espressif/esp-protocols.git
 repository_info:
-  commit_sha: 1a6e7191044b2faed61ece3dc6b06112e838fa8d
+  commit_sha: 890f820c0d7768fe561adc9d3e39591a160d86b6
   path: components/mdns
 url: https://github.com/espressif/esp-protocols/tree/master/components/mdns
-version: 1.11.3
+version: 1.16.1

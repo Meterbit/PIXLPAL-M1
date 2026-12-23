@@ -10,7 +10,6 @@
 #include "mtb_github.h"
 #include "mtb_engine.h"
 #include "mtb_text_scroll.h"
-#include "mtb_ota.h"
 #include <WiFi.h>
 #include <HTTPClient.h>
 #include "esp_heap_caps.h"  // for PSRAM allocation

@@ -4,6 +4,33 @@ All notable changes to this component will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1] - 2026-12-01
+
+### Changed
+
+- Increased the minimum required `usb` component version to 1.6.1
+
+### Added
+
+- Added support for `CONFIG_USB_HOST_CLIENT_EVENT_HANDLING_ALL_CLIENTS` with `create_background_task = false` and application-driven `usb_host_common_clients_handle_events()`.
+
+### Fixed
+
+- Fix READ CAPACITY(10) off-by-one: the last accessible LBA was used as a block count, under-reporting device capacity by one block
+- Fix bulk transfers stalling after `msc_host_reset_recovery()`: `ClearFeature(ENDPOINT_HALT)` reinitializes the device endpoint's data toggle to DATA0 (USB 2.0 §9.4.5), so the host-side data toggle is now resynced during reset recovery
+
+## [1.3.0] - 2026-09-14
+
+### Added
+
+- On ESP-IDF 6.0+, MSC wraps SCSI as an `esp_blockdev` handle via `msc_host_get_blockdev()` (release with `msc_host_release_blockdev()`). FatFS mounts it with `esp_vfs_fat_bdl_mount()` / `diskio_bdl.c`; this component no longer registers USB-specific diskio callbacks.
+- Pre-6.0 still uses `diskio_usb.c` (`ff_diskio_register_msc`) to hang SCSI read/write on a FatFS drive number.
+
+### Fixed
+
+- Validate SCSI READ CAPACITY `block_size` (power-of-two in [512, 4096]) and refuse FatFS `GET_SECTOR_SIZE` truncation that can overflow `fs->win` (BBP 574)
+- Use `esp_vfs_fat_register` instead of the deprecated `esp_vfs_fat_register_cfg` for ESP-IDF v6.0 and higher
+
 ## [1.2.0] - 2026-04-08
 
 ### Added

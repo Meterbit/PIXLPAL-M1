@@ -19,7 +19,6 @@
 #include "Arduino.h"
 #include "mtb_engine.h"
 #include "mtb_text_scroll.h"
-#include "mtb_ota.h"
 #include "mtb_usb_ota.h"
 #include "mtb_wifi.h"
 #include "mtb_usb_fs.h"

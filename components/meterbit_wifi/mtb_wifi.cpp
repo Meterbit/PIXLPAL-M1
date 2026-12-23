@@ -18,7 +18,6 @@
 #include "mtb_graphics.h"
 #include "mtb_text_scroll.h"
 #include "mtb_engine.h"
-#include "mtb_ble.h"
 #include <string.h>
 #include "esp_event.h"
 #include "esp_log.h"
@@ -39,11 +38,11 @@ void handle_ip_address_obtained(void* arg, esp_event_base_t event_base, int32_t 
 //**************************************************************************************
 void wifi_CurrentContdNetwork(void){
     if (Mtb_Applications::pxpWifiConnectStatus == true){
-    current_Network(WiFi.SSID().c_str(), ipStr.c_str());
+    //MTB_CHECK current_Network(WiFi.SSID().c_str(), ipStr.c_str());
     //ESP_LOGI(TAG, "WiFi.Status() is showing WL_CONNECTED.\n");
     }
     else{
-    current_Network(NULL,NULL);
+    //MTB_CHECK  current_Network(NULL,NULL);
     //ESP_LOGI(TAG, "WiFi.Status() is not showing WL_CONNECTED. it sent NULL, NULL\n");
     }
 }
@@ -57,7 +56,7 @@ void handle_wifi_connected(void* arg, esp_event_base_t event_base, int32_t event
 void handle_ip_address_obtained(void* arg, esp_event_base_t event_base, int32_t event_id, void* event_data) {
     // ESP_LOGI(TAG, "Got IP address: %s ", ipStr.c_str());
     ipStr = WiFi.localIP().toString();
-    current_Network(WiFi.SSID().c_str(), ipStr.c_str());
+    //MTB_CHECK current_Network(WiFi.SSID().c_str(), ipStr.c_str());
     mtb_Show_Status_Bar_Icon({"/batIcons/sta_mode.png", 1, 1});
     mtb_Write_Nvs_Struct("Wifi Cred", &last_Successful_Wifi, sizeof(Wifi_Credentials));
     mtb_Set_Status_RGB_LED(GREEN);

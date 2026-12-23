@@ -359,11 +359,14 @@ static esp_err_t esp_secure_cert_get_next_write_offset(size_t *offset)
 
     const void *esp_secure_cert_addr = ctx->esp_secure_cert_mapped_addr;
     void *tlv_address = NULL;
+    /* An empty partition is reported as ESP_OK with the end address at
+     * offset 0, so an error here means the existing TLV list is malformed.
+     * Writing from offset 0 would overwrite the existing entries.
+     */
     esp_err_t err = esp_secure_cert_find_tlv(esp_secure_cert_addr, ESP_SECURE_CERT_TLV_END, 0, &tlv_address);
     if (err != ESP_OK) {
-        WRITE_LOGD(TAG, "No TLV_END found, starting from beginning");
-        *offset = 0;
-        return ESP_OK;
+        WRITE_LOGE(TAG, "No usable TLV list end, returned %04X", err);
+        return ESP_ERR_SECURE_CERT_WRITE_OFFSET_INVALID;
     }
 
     /* Calculate offset from base address */

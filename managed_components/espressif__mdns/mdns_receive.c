@@ -15,10 +15,24 @@
 #include "mdns_debug.h"
 #include "mdns_netif.h"
 #include "mdns_send.h"
+#ifdef CONFIG_MDNS_ENABLE_BROWSE
 #include "mdns_browser.h"
+#endif
 #include "mdns_querier.h"
 #include "mdns_pcb.h"
 #include "mdns_responder.h"
+#ifdef CONFIG_MDNS_ENABLE_BROWSE
+#include "mdns_cache.h"
+#endif
+
+#ifdef CONFIG_MDNS_ENABLE_BROWSE
+typedef struct mdns_rx_staged_ip_s {
+    char hostname[MDNS_NAME_BUF_LEN];
+    esp_ip_addr_t ip;
+    uint32_t ttl;
+    struct mdns_rx_staged_ip_s *next;
+} mdns_rx_staged_ip_t;
+#endif
 
 static const char *TAG = "mdns_receive";
 
@@ -185,18 +199,18 @@ static int get_txt_items_count(const uint8_t *data, size_t len)
     }
 
     int num_items = 0;
-    uint16_t i = 0;
-    size_t partLen = 0;
+    size_t i = 0;
 
     while (i < len) {
-        partLen = data[i++];
-        if (!partLen) {
-            break;
+        uint8_t item_len = data[i++];
+        if (!item_len) {
+            // Single byte '\0' is an empty string, ignored
+            continue;
         }
-        if ((i + partLen) > len) {
+        if (item_len > len - i) {
             return -1;//error
         }
-        i += partLen;
+        i += item_len;
         num_items++;
     }
     return num_items;
@@ -218,6 +232,42 @@ static int get_txt_item_len(const uint8_t *data, size_t len)
     return len;
 }
 
+static esp_err_t parse_txt_item_data(const uint8_t *data, size_t item_len, const char **key_out, char **value_out,
+                                     uint8_t *value_len_out)
+{
+    int key_len = get_txt_item_len(data, item_len);
+    if (key_len < 0) {
+        // Invalid item with no key
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    *key_out = mdns_mem_strndup((const char *)data, key_len);
+    if (!*key_out) {
+        HOOK_MALLOC_FAILED;
+        return ESP_ERR_NO_MEM;
+    }
+
+    // Skips '=' only if presents
+    int value_index = key_len + ((key_len < item_len) ? 1 : 0);
+    uint8_t value_len = item_len > value_index ? item_len - value_index : 0;
+    *value_len_out = value_len;
+
+    if (key_len < item_len) {
+        *value_out = (char *)mdns_mem_calloc(value_len + 1, sizeof(char));
+        if (!*value_out) {
+            HOOK_MALLOC_FAILED;
+            mdns_mem_free((char *)*key_out);
+            *key_out = NULL;
+            return ESP_ERR_NO_MEM;
+        }
+        memcpy(*value_out, data + value_index, value_len);
+    } else {
+        *value_out = NULL;
+    }
+
+    return ESP_OK;
+}
+
 /**
  * @brief  Create TXT result array from parsed TXT data
  */
@@ -225,9 +275,9 @@ static void result_txt_create(const uint8_t *data, size_t len, mdns_txt_item_t *
                               size_t *out_count)
 {
     *out_txt = NULL;
+    *out_value_len = NULL;
     *out_count = 0;
-    uint16_t i = 0, y;
-    size_t part_len = 0;
+
     int num_items = get_txt_items_count(data, len);
     if (num_items < 0 || num_items > SIZE_MAX / sizeof(mdns_txt_item_t)) {
         // Error: num_items is incorrect (or too large to allocate)
@@ -238,66 +288,51 @@ static void result_txt_create(const uint8_t *data, size_t len, mdns_txt_item_t *
         return;
     }
 
-    mdns_txt_item_t *txt = (mdns_txt_item_t *)mdns_mem_malloc(sizeof(mdns_txt_item_t) * num_items);
+    mdns_txt_item_t *txt = (mdns_txt_item_t *)mdns_mem_calloc(num_items, sizeof(mdns_txt_item_t));
     if (!txt) {
         HOOK_MALLOC_FAILED;
         return;
     }
-    uint8_t *txt_value_len = (uint8_t *)mdns_mem_malloc(num_items);
+    uint8_t *txt_value_len = (uint8_t *)mdns_mem_calloc(num_items, sizeof(uint8_t));
     if (!txt_value_len) {
         mdns_mem_free(txt);
         HOOK_MALLOC_FAILED;
         return;
     }
-    memset(txt, 0, sizeof(mdns_txt_item_t) * num_items);
-    memset(txt_value_len, 0, num_items);
+
+    uint16_t data_index = 0;
     size_t txt_num = 0;
 
-    while (i < len && txt_num < num_items) {
-        part_len = data[i++];
-        if (!part_len) {
-            break;
-        }
-
-        if ((i + part_len) > len) {
-            goto handle_error;//error
-        }
-
-        int name_len = get_txt_item_len(data + i, part_len);
-        if (name_len < 0) {  //invalid item (no name)
-            i += part_len;
+    while (data_index < len && txt_num < num_items) {
+        uint8_t item_len = data[data_index++];
+        if (item_len == 0) {
             continue;
         }
-        char *key = (char *) mdns_mem_malloc(name_len + 1);
-        if (!key) {
-            HOOK_MALLOC_FAILED;
+
+        if ((data_index + item_len) > len) {
             goto handle_error;//error
         }
 
-        mdns_txt_item_t *t = &txt[txt_num];
-        uint8_t *value_len = &txt_value_len[txt_num];
-        txt_num++;
+        esp_err_t err = parse_txt_item_data(data + data_index, item_len, &txt[txt_num].key, (char **)&txt[txt_num].value,
+                                            &txt_value_len[txt_num]);
+        data_index += item_len;
 
-        memcpy(key, data + i, name_len);
-        key[name_len] = 0;
-        i += name_len + (name_len < part_len); // skip '=' only if present
-        t->key = key;
-
-        int new_value_len = part_len - name_len - 1;
-        if (new_value_len > 0) {
-            char *value = (char *) mdns_mem_malloc(new_value_len + 1);
-            if (!value) {
-                HOOK_MALLOC_FAILED;
-                goto handle_error;//error
-            }
-            memcpy(value, data + i, new_value_len);
-            value[new_value_len] = 0;
-            *value_len = new_value_len;
-            i += new_value_len;
-            t->value = value;
-        } else {
-            t->value = NULL;
+        switch (err) {
+        case ESP_OK:
+            txt_num++;
+            break;
+        case ESP_ERR_INVALID_ARG:
+            // Invalid item with no key
+            continue;
+        default:
+            goto handle_error;
         }
+    }
+
+    if (txt_num == 0) {
+        mdns_mem_free(txt);
+        mdns_mem_free(txt_value_len);
+        return;
     }
 
     *out_txt = txt;
@@ -306,7 +341,7 @@ static void result_txt_create(const uint8_t *data, size_t len, mdns_txt_item_t *
     return;
 
 handle_error :
-    for (y = 0; y < txt_num; y++) {
+    for (int y = 0; y < txt_num; y++) {
         mdns_txt_item_t *t = &txt[y];
         mdns_mem_free((char *)t->key);
         mdns_mem_free((char *)t->value);
@@ -314,6 +349,67 @@ handle_error :
     mdns_mem_free(txt_value_len);
     mdns_mem_free(txt);
 }
+
+#ifdef CONFIG_MDNS_ENABLE_BROWSE
+static bool result_txt_linked_list_create(const uint8_t *data, size_t len, mdns_txt_linked_item_t **out_txt)
+{
+    *out_txt = NULL;
+    mdns_txt_linked_item_t *txt_linked_list = NULL;
+    mdns_txt_linked_item_t **txt_ptr = &txt_linked_list;
+    uint16_t data_index = 0;
+    int txt_num = 0;
+    int num_items = get_txt_items_count(data, len);
+    if (num_items < 0 || num_items > SIZE_MAX / sizeof(mdns_txt_item_t)) {
+        // Error: num_items is incorrect (or too large to allocate)
+        return false;
+    }
+    if (num_items == 0) {
+        // Empty TXT, no need to allocate
+        return true;
+    }
+
+    while (data_index < len && txt_num < num_items) {
+        uint8_t item_len = data[data_index++];
+        if (item_len == 0) {
+            continue;
+        }
+        if ((data_index + item_len) > len) {
+            goto error;
+        }
+
+        *txt_ptr = (mdns_txt_linked_item_t *)mdns_mem_calloc(1, sizeof(mdns_txt_linked_item_t));
+        if (!*txt_ptr) {
+            HOOK_MALLOC_FAILED;
+            goto error;
+        }
+
+        esp_err_t err = parse_txt_item_data(data + data_index, item_len, &(*txt_ptr)->key, &(*txt_ptr)->value,
+                                            &(*txt_ptr)->value_len);
+
+        data_index += item_len;
+        switch (err) {
+        case ESP_OK:
+            txt_num++;
+            txt_ptr = &(*txt_ptr)->next;
+            break;
+        case ESP_ERR_INVALID_ARG:
+            // Invalid item with no key
+            mdns_mem_free(*txt_ptr);
+            *txt_ptr = NULL;
+            continue;
+        default:
+            goto error;
+        }
+    }
+
+    *out_txt = txt_linked_list;
+    return true;
+
+error:
+    mdns_utils_free_txt_linked_list(txt_linked_list);
+    return false;
+}
+#endif /* CONFIG_MDNS_ENABLE_BROWSE */
 
 #ifdef CONFIG_LWIP_IPV4
 /**
@@ -385,6 +481,21 @@ static int check_aaaa_collision(esp_ip6_addr_t *ip, mdns_if_t tcpip_if)
     }
     return 0;//same
 }
+
+/**
+ * @brief  Get the zone of a received IPv6 address
+ *
+ * A link-local address (fe80::/10) gets the index of the receiving interface.
+ * Other addresses get no zone (0).
+ */
+static uint8_t get_ip6_zone(const uint8_t *addr, mdns_if_t tcpip_if)
+{
+    if (addr[0] != 0xfe || (addr[1] & 0xc0) != 0x80) {
+        return 0;
+    }
+    int index = esp_netif_get_netif_impl_index(mdns_priv_get_esp_netif(tcpip_if));
+    return (index > 0 && index <= UINT8_MAX) ? (uint8_t)index : 0;
+}
 #endif /* CONFIG_LWIP_IPV6 */
 
 /**
@@ -414,8 +525,12 @@ static int check_txt_collision(mdns_service_t *service, const uint8_t *data, siz
         return -1;//we win
     }
 
-    uint8_t ours[len];
     uint16_t index = 0;
+    /* Packet-sized TXT must not be a VLA on the mDNS task stack. */
+    uint8_t *ours = mdns_mem_malloc(len);
+    if (!ours) {
+        return 0;
+    }
 
     txt = service->txt;
     while (txt) {
@@ -424,6 +539,7 @@ static int check_txt_collision(mdns_service_t *service, const uint8_t *data, siz
     }
 
     int ret = memcmp(ours, data, len);
+    mdns_mem_free(ours);
     if (ret > 0) {
         return -1;//we win
     } else if (ret < 0) {
@@ -454,8 +570,22 @@ static int check_srv_collision(mdns_service_t *service, uint16_t priority, uint1
         return -1;//we win
     }
 
+    /*
+     * Names are bounded by MDNS_NAME_MAX_LEN. Keep the compare buffers fixed so
+     * GCC does not allocate them with a runtime SP adjustment.
+     */
+    enum {
+        MDNS_SRV_OUR_DATA_MAX = 14 + MDNS_NAME_MAX_LEN,
+        MDNS_SRV_THEIR_DATA_MAX = 9 + (2 * MDNS_NAME_MAX_LEN),
+    };
+    if (our_host_len > MDNS_NAME_MAX_LEN || their_host_len > MDNS_NAME_MAX_LEN ||
+            their_domain_len > MDNS_NAME_MAX_LEN || our_len > MDNS_SRV_OUR_DATA_MAX ||
+            their_len > MDNS_SRV_THEIR_DATA_MAX) {
+        return 1;//they win
+    }
+
     uint16_t our_index = 0;
-    uint8_t our_data[our_len];
+    uint8_t our_data[MDNS_SRV_OUR_DATA_MAX];
     mdns_utils_append_u16(our_data, &our_index, service->priority);
     mdns_utils_append_u16(our_data, &our_index, service->weight);
     mdns_utils_append_u16(our_data, &our_index, service->port);
@@ -468,7 +598,7 @@ static int check_srv_collision(mdns_service_t *service, uint16_t priority, uint1
     our_data[our_index++] = 0;
 
     uint16_t their_index = 0;
-    uint8_t their_data[their_len];
+    uint8_t their_data[MDNS_SRV_THEIR_DATA_MAX];
     mdns_utils_append_u16(their_data, &their_index, priority);
     mdns_utils_append_u16(their_data, &their_index, weight);
     mdns_utils_append_u16(their_data, &their_index, port);
@@ -583,6 +713,49 @@ static void remove_parsed_question(mdns_parsed_packet_t *parsed_packet, uint16_t
     }
 }
 
+#ifdef CONFIG_MDNS_ENABLE_BROWSE
+static void rx_staged_ip_free(mdns_rx_staged_ip_t *staged_ip)
+{
+    while (staged_ip) {
+        mdns_rx_staged_ip_t *next = staged_ip->next;
+        mdns_mem_free(staged_ip);
+        staged_ip = next;
+    }
+}
+
+static void rx_staged_ip_add(mdns_rx_staged_ip_t **staged_ip, const char *hostname, const esp_ip_addr_t *ip, uint32_t ttl)
+{
+    if (!staged_ip || mdns_utils_str_null_or_empty(hostname) || !ip) {
+        return;
+    }
+
+    mdns_rx_staged_ip_t *new_staged_ip = (mdns_rx_staged_ip_t *)mdns_mem_calloc(1, sizeof(mdns_rx_staged_ip_t));
+    if (!new_staged_ip) {
+        HOOK_MALLOC_FAILED;
+        return;
+    }
+
+    strncpy(new_staged_ip->hostname, hostname, MDNS_NAME_BUF_LEN - 1);
+    new_staged_ip->hostname[MDNS_NAME_BUF_LEN - 1] = '\0';
+    new_staged_ip->ip = *ip;
+    new_staged_ip->ttl = ttl;
+    new_staged_ip->next = *staged_ip;
+    *staged_ip = new_staged_ip;
+}
+
+static void rx_staged_ips_apply(const esp_netif_t *esp_netif, mdns_ip_protocol_t ip_protocol,
+                                const mdns_rx_staged_ip_t *staged_ips)
+{
+    if (!esp_netif || !staged_ips) {
+        return;
+    }
+
+    for (const mdns_rx_staged_ip_t *it = staged_ips; it; it = it->next) {
+        (void)mdns_priv_cache_update_existing_addr(esp_netif, ip_protocol, it->hostname, &it->ip, it->ttl);
+    }
+}
+#endif /* CONFIG_MDNS_ENABLE_BROWSE */
+
 /**
  * @brief  main packet parser
  *
@@ -597,20 +770,11 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
     const uint8_t *content = data + MDNS_HEAD_LEN;
     bool do_not_reply = false;
     mdns_search_once_t *search_result = NULL;
+#ifdef CONFIG_MDNS_ENABLE_BROWSE
+    bool packet_has_cache_consumer = false;
     mdns_browse_t *browse_result = NULL;
-    /*
-     * Browse packet limitations (see also mdns_browse_new() / mdns_browse_notify_t in mdns.h):
-     * - Only one active browse is tracked per incoming packet; if a packet answers
-     *   two different browsed service types, only the last match gets staged A/AAAA.
-     * - Staged A/AAAA are applied via mdns_priv_browse_result_add_ip(), which sets
-     *   addresses on the first browse result per target hostname only.
-     */
-    mdns_browse_t *packet_browse = NULL;
-    char *browse_result_instance = NULL;
-    char *browse_result_service = NULL;
-    char *browse_result_proto = NULL;
-    mdns_browse_sync_t *out_sync_browse = NULL;
-    mdns_browse_staged_ip_t *staged_browse_ips = NULL;
+    mdns_rx_staged_ip_t *staged_ips = NULL;
+#endif
 
     DBG_RX_PACKET(packet, data, len);
 
@@ -705,7 +869,10 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
             }
 
             if (is_discovery(name, type)) {
-                //service discovery
+                // Already expanded this packet's DNS-SD enumeration questions.
+                if (parsed_packet->discovery) {
+                    continue;
+                }
                 parsed_packet->discovery = true;
                 mdns_srv_item_t *a = mdns_priv_get_services();
                 while (a) {
@@ -734,7 +901,7 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
                 continue;
             }
 
-            if (type == MDNS_TYPE_ANY && !mdns_utils_str_null_or_empty(name->host)) {
+            if (type == MDNS_TYPE_ANY && !name->sub && !mdns_utils_str_null_or_empty(name->host)) {
                 parsed_packet->probe = true;
             }
 
@@ -765,7 +932,9 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
 
         while (content < (data + len)) {
             search_result = NULL;
+#ifdef CONFIG_MDNS_ENABLE_BROWSE
             browse_result = NULL;
+#endif
 
             content = mdns_utils_parse_fqdn(data, content, name, len);
             if (!content) {
@@ -817,60 +986,33 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
                     continue;
                 }
                 search_result = mdns_priv_query_find(name, type, packet->tcpip_if, packet->ip_protocol);
-                browse_result = mdns_priv_browse_find(name, type, packet->tcpip_if, packet->ip_protocol);
-                if (browse_result) {
-                    packet_browse = browse_result;
-                    out_sync_browse = mdns_priv_browse_ensure_sync(browse_result, out_sync_browse);
-                    if (!out_sync_browse) {
-                        goto clear_rx_packet;
-                    }
-                    if (!browse_result_service) {
-                        browse_result_service = (char *)mdns_mem_malloc(MDNS_NAME_BUF_LEN);
-                        if (!browse_result_service) {
-                            HOOK_MALLOC_FAILED;
-                            goto clear_rx_packet;
-                        }
-                    }
-                    strncpy(browse_result_service, browse_result->service, MDNS_NAME_BUF_LEN - 1);
-                    browse_result_service[MDNS_NAME_BUF_LEN - 1] = '\0';
-                    if (!browse_result_proto) {
-                        browse_result_proto = (char *)mdns_mem_malloc(MDNS_NAME_BUF_LEN);
-                        if (!browse_result_proto) {
-                            HOOK_MALLOC_FAILED;
-                            goto clear_rx_packet;
-                        }
-                    }
-                    strncpy(browse_result_proto, browse_result->proto, MDNS_NAME_BUF_LEN - 1);
-                    browse_result_proto[MDNS_NAME_BUF_LEN - 1] = '\0';
-                    if (type == MDNS_TYPE_SRV || type == MDNS_TYPE_TXT) {
-                        if (!browse_result_instance) {
-                            browse_result_instance = (char *)mdns_mem_malloc(MDNS_NAME_BUF_LEN);
-                            if (!browse_result_instance) {
-                                HOOK_MALLOC_FAILED;
-                                goto clear_rx_packet;
-                            }
-                        }
-                        memcpy(browse_result_instance, name->host, MDNS_NAME_BUF_LEN);
-                    }
-                }
             }
 
+#ifdef CONFIG_MDNS_ENABLE_BROWSE
+            // Only responses update the browse cache: the answers in a query are the querier's known answers
+            if ((header.flags & MDNS_FLAGS_QUERY_REPSONSE) && (type == MDNS_TYPE_PTR || (!ours && !discovery))) {
+                browse_result = mdns_priv_browse_find_consumer(name, type, packet->tcpip_if, packet->ip_protocol);
+                if (browse_result) {
+                    packet_has_cache_consumer = true;
+                }
+            }
+#endif /* CONFIG_MDNS_ENABLE_BROWSE */
+
             if (type == MDNS_TYPE_PTR) {
-                mdns_browse_t *browse_for_ptr = mdns_priv_browse_find_ptr(name);
                 size_t rdata_bound = (size_t)(data_ptr + data_len - data);
                 if (!mdns_utils_parse_fqdn(data, data_ptr, name, rdata_bound)) {
                     continue;//error
                 }
-                if (browse_for_ptr) {
-                    packet_browse = browse_for_ptr;
-                    out_sync_browse = mdns_priv_browse_ensure_sync(browse_for_ptr, out_sync_browse);
-                    if (!out_sync_browse) {
-                        goto clear_rx_packet;
-                    }
-                    mdns_priv_browse_result_add_ptr(browse_for_ptr, name->host, browse_for_ptr->service,
-                                                    browse_for_ptr->proto, packet->tcpip_if, packet->ip_protocol,
-                                                    ttl, out_sync_browse);
-                } else if (search_result) {
+#ifdef CONFIG_MDNS_ENABLE_BROWSE
+                if (browse_result && !mdns_utils_str_null_or_empty(name->host)
+                        && !mdns_utils_str_null_or_empty(browse_result->service)
+                        && !mdns_utils_str_null_or_empty(browse_result->proto)) {
+                    (void)mdns_priv_cache_update_ptr(mdns_priv_get_esp_netif(packet->tcpip_if), packet->ip_protocol,
+                                                     name->host, browse_result->service, browse_result->proto,
+                                                     browse_result->subtype, ttl);
+                }
+#endif
+                if (search_result) {
                     mdns_priv_query_result_add_ptr(search_result, name->host, name->service, name->proto,
                                                    packet->tcpip_if, packet->ip_protocol, ttl);
                 } else if ((discovery || ours) && !name->sub && is_ours(name)) {
@@ -930,6 +1072,10 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
                     }
                 }
             } else if (type == MDNS_TYPE_SRV) {
+#ifdef CONFIG_MDNS_ENABLE_BROWSE
+                char browse_instance_name[MDNS_NAME_BUF_LEN] = {0};
+                memcpy(browse_instance_name, name->host, MDNS_NAME_BUF_LEN);
+#endif
                 mdns_result_t *result = NULL;
                 if (search_result && search_result->type == MDNS_TYPE_PTR) {
                     result = search_result->result;
@@ -961,15 +1107,15 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
                 uint16_t weight = mdns_utils_read_u16(data_ptr, MDNS_SRV_WEIGHT_OFFSET);
                 uint16_t port = mdns_utils_read_u16(data_ptr, MDNS_SRV_PORT_OFFSET);
 
-                if (browse_result && !mdns_utils_str_null_or_empty(browse_result_instance)
-                        && !mdns_utils_str_null_or_empty(browse_result_service)
-                        && !mdns_utils_str_null_or_empty(browse_result_proto)) {
-                    mdns_priv_browse_result_add_srv(browse_result, name->host, browse_result_instance,
-                                                    browse_result_service,
-                                                    browse_result_proto, port, packet->tcpip_if, packet->ip_protocol,
-                                                    ttl,
-                                                    out_sync_browse);
+#ifdef CONFIG_MDNS_ENABLE_BROWSE
+                if (browse_result  && !mdns_utils_str_null_or_empty(browse_instance_name)
+                        && !mdns_utils_str_null_or_empty(browse_result->service)
+                        && !mdns_utils_str_null_or_empty(browse_result->proto)) {
+                    (void)mdns_priv_cache_update_srv(mdns_priv_get_esp_netif(packet->tcpip_if), packet->ip_protocol,
+                                                     name->host, browse_instance_name, browse_result->service,
+                                                     browse_result->proto, priority, weight, port, ttl);
                 }
+#endif
                 if (search_result) {
                     if (search_result->type == MDNS_TYPE_PTR) {
                         if (!result->hostname) { // assign host/port for this entry only if not previously set
@@ -1041,16 +1187,18 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
                 size_t txt_count = 0;
 
                 mdns_result_t *result = NULL;
-                if (browse_result && !mdns_utils_str_null_or_empty(browse_result_instance)
-                        && !mdns_utils_str_null_or_empty(browse_result_service)
-                        && !mdns_utils_str_null_or_empty(browse_result_proto)) {
-                    result_txt_create(data_ptr, data_len, &txt, &txt_value_len, &txt_count);
-                    mdns_priv_browse_result_add_txt(browse_result, browse_result_instance, browse_result_service,
-                                                    browse_result_proto,
-                                                    txt, txt_value_len, txt_count, packet->tcpip_if,
-                                                    packet->ip_protocol,
-                                                    ttl, out_sync_browse);
+#ifdef CONFIG_MDNS_ENABLE_BROWSE
+                mdns_txt_linked_item_t *txt_linked_list = NULL;
+                if (browse_result && !mdns_utils_str_null_or_empty(name->host)
+                        && !mdns_utils_str_null_or_empty(browse_result->service)
+                        && !mdns_utils_str_null_or_empty(browse_result->proto)) {
+                    if (result_txt_linked_list_create(data_ptr, data_len, &txt_linked_list)) {
+                        (void)mdns_priv_cache_update_txt(mdns_priv_get_esp_netif(packet->tcpip_if), packet->ip_protocol,
+                                                         name->host, browse_result->service, browse_result->proto, txt_linked_list, ttl);
+                        txt_linked_list = NULL;
+                    }
                 }
+#endif
                 if (search_result) {
                     if (search_result->type == MDNS_TYPE_PTR) {
                         result = search_result->result;
@@ -1117,17 +1265,19 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
                 if (data_len < MDNS_ANSWER_AAAA_SIZE) {
                     continue; // malformed AAAA record, RDATA smaller than an IPv6 address
                 }
-                esp_ip_addr_t ip6;
-                ip6.type = ESP_IPADDR_TYPE_V6;
+                esp_ip_addr_t ip6 = { .type = ESP_IPADDR_TYPE_V6 };
                 memcpy(ip6.u_addr.ip6.addr, data_ptr, MDNS_ANSWER_AAAA_SIZE);
-                if (packet_browse || browse_result) {
-                    mdns_browse_t *browse_ip = browse_result ? browse_result : packet_browse;
-                    out_sync_browse = mdns_priv_browse_ensure_sync(browse_ip, out_sync_browse);
-                    if (out_sync_browse && mdns_priv_browse_stage_ip(&staged_browse_ips, name->host, &ip6,
-                                                                     packet->tcpip_if, packet->ip_protocol, ttl) != ESP_OK) {
-                        goto clear_rx_packet;
+                ip6.u_addr.ip6.zone = get_ip6_zone(data_ptr, packet->tcpip_if);
+#ifdef CONFIG_MDNS_ENABLE_BROWSE
+                if (packet_has_cache_consumer) {
+                    if (mdns_priv_browse_has_hostname(name->host, MDNS_BROWSE_TYPE_RECORD_AAAA)) {
+                        (void)mdns_priv_cache_update_addr(mdns_priv_get_esp_netif(packet->tcpip_if), packet->ip_protocol,
+                                                          name->host, &ip6, ttl);
+                    } else {
+                        rx_staged_ip_add(&staged_ips, name->host, &ip6, ttl);
                     }
                 }
+#endif
                 if (search_result) {
                     //check for more applicable searches (PTR & A/AAAA at the same time)
                     while (search_result) {
@@ -1186,14 +1336,16 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
                 esp_ip_addr_t ip;
                 ip.type = ESP_IPADDR_TYPE_V4;
                 memcpy(&(ip.u_addr.ip4.addr), data_ptr, 4);
-                if (packet_browse || browse_result) {
-                    mdns_browse_t *browse_ip = browse_result ? browse_result : packet_browse;
-                    out_sync_browse = mdns_priv_browse_ensure_sync(browse_ip, out_sync_browse);
-                    if (out_sync_browse && mdns_priv_browse_stage_ip(&staged_browse_ips, name->host, &ip,
-                                                                     packet->tcpip_if, packet->ip_protocol, ttl) != ESP_OK) {
-                        goto clear_rx_packet;
+#ifdef CONFIG_MDNS_ENABLE_BROWSE
+                if (packet_has_cache_consumer) {
+                    if (mdns_priv_browse_has_hostname(name->host, MDNS_BROWSE_TYPE_RECORD_A)) {
+                        (void)mdns_priv_cache_update_addr(mdns_priv_get_esp_netif(packet->tcpip_if), packet->ip_protocol,
+                                                          name->host, &ip, ttl);
+                    } else {
+                        rx_staged_ip_add(&staged_ips, name->host, &ip, ttl);
                     }
                 }
+#endif
                 if (search_result) {
                     //check for more applicable searches (PTR & A/AAAA at the same time)
                     while (search_result) {
@@ -1251,38 +1403,15 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
         }
     }
 
-    if (staged_browse_ips) {
-        mdns_browse_t *browse_apply = packet_browse;
-        if (!browse_apply && out_sync_browse) {
-            browse_apply = out_sync_browse->browse;
-        }
-        out_sync_browse = mdns_priv_browse_ensure_sync(browse_apply, out_sync_browse);
-        if (browse_apply && out_sync_browse) {
-            mdns_priv_browse_apply_staged_ips(browse_apply, staged_browse_ips, out_sync_browse);
-        }
-    }
-    mdns_priv_browse_staged_ip_free(staged_browse_ips);
-    staged_browse_ips = NULL;
-
     if (!do_not_reply && mdns_priv_pcb_is_after_probing(packet) && (parsed_packet->questions || parsed_packet->discovery)) {
         mdns_priv_create_answer_from_parsed_packet(parsed_packet);
     }
-    if (out_sync_browse) {
-        DBG_BROWSE_RESULTS_WITH_MSG(out_sync_browse->browse->result,
-                                    "Browse %s%s total result:", out_sync_browse->browse->service, out_sync_browse->browse->proto);
-        if (out_sync_browse->sync_result) {
-            DBG_BROWSE_RESULTS_WITH_MSG(out_sync_browse->sync_result->result,
-                                        "Changed result:");
-            mdns_priv_browse_sync(out_sync_browse);
-        } else {
-            mdns_mem_free(out_sync_browse);
-        }
-        out_sync_browse = NULL;
-    }
 
 clear_rx_packet:
-    mdns_priv_browse_staged_ip_free(staged_browse_ips);
-    staged_browse_ips = NULL;
+#ifdef CONFIG_MDNS_ENABLE_BROWSE
+    rx_staged_ips_apply(mdns_priv_get_esp_netif(packet->tcpip_if), packet->ip_protocol, staged_ips);
+    rx_staged_ip_free(staged_ips);
+#endif /* CONFIG_MDNS_ENABLE_BROWSE */
     while (parsed_packet->questions) {
         mdns_parsed_question_t *question = parsed_packet->questions;
         parsed_packet->questions = parsed_packet->questions->next;
@@ -1316,10 +1445,6 @@ clear_rx_packet:
         mdns_mem_free(record);
     }
     mdns_mem_free(parsed_packet);
-    mdns_mem_free(browse_result_instance);
-    mdns_mem_free(browse_result_service);
-    mdns_mem_free(browse_result_proto);
-    mdns_priv_browse_sync_free(out_sync_browse);
 }
 
 void mdns_priv_receive_action(mdns_action_t *action, mdns_action_subtype_t type)

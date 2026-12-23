@@ -55,7 +55,7 @@ dependencies:
       type: service
     version: 0.5.3
   espressif/dl_fft:
-    component_hash: ced3cf28cc70452b7859c06f4e5059215167254a2047e34c893d6f501ccd6ea2
+    component_hash: 965be7152132b365061abf5fc5fc7b85e525f73b94a204cdda61cfe9572c0d77
     dependencies:
     - name: idf
       require: private
@@ -63,7 +63,7 @@ dependencies:
     source:
       registry_url: https://components.espressif.com
       type: service
-    version: 0.4.0
+    version: 0.8.0
   espressif/esp-dsp:
     component_hash: 12e44db246517a627bc0fe2b255b8335410c0215c98bfba2df5a8e3edea839ef
     dependencies:
@@ -289,7 +289,7 @@ dependencies:
       type: service
     version: 1.2.0
   espressif/esp_secure_cert_mgr:
-    component_hash: 40a986c1f45d91eb6d339ca51dcab90c4ecce2a6622c268edaaa05887852d464
+    component_hash: fbd4c1b2bd6e6ad0aff2c098912c1939659cc0602cb580cdf250da9171ddb6d5
     dependencies:
     - name: idf
       require: private
@@ -297,7 +297,7 @@ dependencies:
     source:
       registry_url: https://components.espressif.com
       type: service
-    version: 2.9.2
+    version: 2.9.4
   espressif/esp_tinyusb:
     component_hash: 6a50305bc61c7a361da8c0833642be824e92dacb0a6001719a832a4e96e471bf
     dependencies:
@@ -353,7 +353,7 @@ dependencies:
       type: service
     version: 1.0.22~1
   espressif/mdns:
-    component_hash: e81ca7a7f53ea34e78274df054da692c272e1315572876b237b1748e267c013b
+    component_hash: 29c9a54a0ac5bc47ef6bc6fad0e25562e93e4daba858a9742b7a8e3c3077503f
     dependencies:
     - name: idf
       require: private
@@ -361,7 +361,7 @@ dependencies:
     source:
       registry_url: https://components.espressif.com/
       type: service
-    version: 1.11.3
+    version: 1.16.1
   espressif/network_provisioning:
     component_hash: ef2e10182fd1861e68b821491916327c25416ca7ae70e5a6e43313dbc71fe993
     dependencies:
@@ -426,7 +426,7 @@ dependencies:
     - linux
     version: 1.2.0
   espressif/usb_host_msc:
-    component_hash: a7330d2bc4f81c21fd335df073405085bbad5cdf084a1be79fb52383d0d0d6fd
+    component_hash: 12d4b70d213c927f55539eeda42ef2e957be7ab0fdc127a3dfa394c40af19ec8
     dependencies:
     - name: idf
       require: private
@@ -437,7 +437,7 @@ dependencies:
       rules:
       - if: idf_version >=6.0
       - if: target not in ["linux"]
-      version: ^1.0.0
+      version: ^1.6.1
     source:
       registry_url: https://components.espressif.com/
       type: service
@@ -448,7 +448,7 @@ dependencies:
     - esp32h4
     - esp32s31
     - linux
-    version: 1.2.0
+    version: 1.3.1
   espressif/usb_host_uac:
     component_hash: 02f7e669b4dae033347e4523acaed4b8c402290a887878d396811c4bee47cc46
     dependencies:
@@ -519,6 +519,6 @@ direct_dependencies:
 - espressif/usb_host_uac
 - idf
 - joltwallet/littlefs
-manifest_hash: de7f00a54c186e06c4e362d4e0eaafb0db867e81904ff05fae6e53ab31e64c9d
+manifest_hash: da4fe06e2cfd62cffc0633f32a6cccb3a08ad15daf549dc02cc472efe40c87d1
 target: esp32s3
 version: 2.0.0

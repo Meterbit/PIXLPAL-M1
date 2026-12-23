@@ -1,5 +1,146 @@
 # Changelog
 
+## [1.16.1](https://github.com/espressif/esp-protocols/commits/mdns-v1.16.1)
+
+### Bug Fixes
+
+- Leave the multicast group when the PCB init fails ([4646461b](https://github.com/espressif/esp-protocols/commit/4646461b))
+- Initialize the duplicate interface of every netif slot ([efe3f8d6](https://github.com/espressif/esp-protocols/commit/efe3f8d6))
+- Disable the PCBs of an unregistered netif ([3a82dea2](https://github.com/espressif/esp-protocols/commit/3a82dea2), [#1218](https://github.com/espressif/esp-protocols/issues/1218))
+- Initialize the zone of received IPv6 addresses ([29d3065b](https://github.com/espressif/esp-protocols/commit/29d3065b), [#1215](https://github.com/espressif/esp-protocols/issues/1215))
+- Leave the multicast groups of a netif that is down ([cb5e00ac](https://github.com/espressif/esp-protocols/commit/cb5e00ac), [#1220](https://github.com/espressif/esp-protocols/issues/1220))
+- Leave the multicast group of each disabled protocol ([6487741a](https://github.com/espressif/esp-protocols/commit/6487741a))
+
+### Updated
+
+- test(mdns): Add PCB lifecycle tests to the host test_netif suite ([9aa82ca8](https://github.com/espressif/esp-protocols/commit/9aa82ca8))
+- test(mdns): Move the netif tests to a test_netif suite ([9e36d119](https://github.com/espressif/esp-protocols/commit/9e36d119))
+
+## [1.16.0](https://github.com/espressif/esp-protocols/commits/mdns-v1.16.0)
+
+### Features
+
+- resend queries for cache about to expire ([f96f7a6b](https://github.com/espressif/esp-protocols/commit/f96f7a6b))
+- append known-answers for browse queries ([12d2aa19](https://github.com/espressif/esp-protocols/commit/12d2aa19))
+- schedule query resend for browses ([55230e7f](https://github.com/espressif/esp-protocols/commit/55230e7f))
+- implement A/AAAA record browse feature ([4725d8a7](https://github.com/espressif/esp-protocols/commit/4725d8a7))
+- implement TXT record browse feature ([19ef8598](https://github.com/espressif/esp-protocols/commit/19ef8598))
+- implement SRV record browse feature ([825702b8](https://github.com/espressif/esp-protocols/commit/825702b8))
+- support multiple notifiers per browse ([3581d41b](https://github.com/espressif/esp-protocols/commit/3581d41b))
+- implement PTR record browse feature ([bef2353f](https://github.com/espressif/esp-protocols/commit/bef2353f))
+- Implement effective fuzzing guidelines ([34ef7214](https://github.com/espressif/esp-protocols/commit/34ef7214))
+- Add Tx queue limit for shared replies ([00caadf8](https://github.com/espressif/esp-protocols/commit/00caadf8), [#1141](https://github.com/espressif/esp-protocols/issues/1141))
+
+### Bug Fixes
+
+- Ignore known answers in queries when updating the browse cache ([3bc22f03](https://github.com/espressif/esp-protocols/commit/3bc22f03), [#1214](https://github.com/espressif/esp-protocols/issues/1214))
+- Skip the duplicate interface check with one interface ([cb3cf1cf](https://github.com/espressif/esp-protocols/commit/cb3cf1cf))
+- Resolve instance name when sending subtype goodbye ([db1f2900](https://github.com/espressif/esp-protocols/commit/db1f2900), [#1205](https://github.com/espressif/esp-protocols/issues/1205))
+- Reactivate searches on each input ([81328c64](https://github.com/espressif/esp-protocols/commit/81328c64))
+
+### Updated
+
+- docs(mdns): Re-introduce browse APIs in documentation after browse config implementation ([0f64fcd2](https://github.com/espressif/esp-protocols/commit/0f64fcd2))
+- test(mdns): Cover subtype goodbye with NULL instance name ([c27ef3fd](https://github.com/espressif/esp-protocols/commit/c27ef3fd))
+
+## [1.15.1](https://github.com/espressif/esp-protocols/commits/mdns-v1.15.1)
+
+### Bug Fixes
+
+- Fix gcc stringop-truncation warning ([7cb5e9db](https://github.com/espressif/esp-protocols/commit/7cb5e9db))
+
+## [1.15.0](https://github.com/espressif/esp-protocols/commits/mdns-v1.15.0)
+
+### Features
+
+- support subtype browsing (RFC 6763 Section 7.1) ([19a0c32c](https://github.com/espressif/esp-protocols/commit/19a0c32c))
+- clean up unsubscribed cache records in defined grace time ([951b9d56](https://github.com/espressif/esp-protocols/commit/951b9d56))
+
+### Bug Fixes
+
+- Fix app partition is nearly full warning in CI ([708a6de2](https://github.com/espressif/esp-protocols/commit/708a6de2))
+- Fix console strict discard-qualifiers warning ([2b7db98a](https://github.com/espressif/esp-protocols/commit/2b7db98a))
+- Don't free a queued TX packet when cleaning up its action ([30c8d501](https://github.com/espressif/esp-protocols/commit/30c8d501))
+- avoid stack overflow in SRV and TXT collision checks ([e594544c](https://github.com/espressif/esp-protocols/commit/e594544c))
+- Require console directly under IDF build system v2 ([6aa13b72](https://github.com/espressif/esp-protocols/commit/6aa13b72))
+- Only depend on console when the CLI is enabled ([4e62c23d](https://github.com/espressif/esp-protocols/commit/4e62c23d))
+
+### Updated
+
+- test(mdns): cover subtype cache expiry and browsing ([c17fb015](https://github.com/espressif/esp-protocols/commit/c17fb015))
+
+## [1.14.1](https://github.com/espressif/esp-protocols/commits/mdns-v1.14.1)
+
+### Bug Fixes
+
+- Fix OOB access in mdns debug logs ([397820ad](https://github.com/espressif/esp-protocols/commit/397820ad))
+
+## [1.14.0](https://github.com/espressif/esp-protocols/commits/mdns-v1.14.0)
+
+### Features
+
+- mdns cache natrual TTL expiration ([be666607](https://github.com/espressif/esp-protocols/commit/be666607))
+- Add subtype-aware local service lookup APIs ([65a3a57b](https://github.com/espressif/esp-protocols/commit/65a3a57b))
+
+### Bug Fixes
+
+- Enable IPv6 on the right interface for GOT_IP6 ([eb5d2f36](https://github.com/espressif/esp-protocols/commit/eb5d2f36))
+- Don't advertise A record with 0.0.0.0 address ([76760948](https://github.com/espressif/esp-protocols/commit/76760948))
+- Distinguish TXT item with no value and empty value in responder ([47f8ab48](https://github.com/espressif/esp-protocols/commit/47f8ab48))
+- Distinguish TXT item with no value and empty value in cache ([95a1f604](https://github.com/espressif/esp-protocols/commit/95a1f604))
+
+### Updated
+
+- test(mdns): update host unit tests for cache expiry ([d9fb726f](https://github.com/espressif/esp-protocols/commit/d9fb726f))
+- test(mdns): Add host unit tests for mdns_browse ([ee59cf7b](https://github.com/espressif/esp-protocols/commit/ee59cf7b))
+- test(mdns): Added host unit tests for mdns_cache ([63be8715](https://github.com/espressif/esp-protocols/commit/63be8715))
+
+## [1.13.1](https://github.com/espressif/esp-protocols/commits/mdns-v1.13.1)
+
+### Bug Fixes
+
+- Completely remove test_apps ([19cc175e](https://github.com/espressif/esp-protocols/commit/19cc175e))
+- Migrate test_apps to host tests ([9cdec857](https://github.com/espressif/esp-protocols/commit/9cdec857))
+- Ensure buffer is always NUL-terminated in rx_staged_ip_add() ([b370a9ab](https://github.com/espressif/esp-protocols/commit/b370a9ab))
+
+## [1.13.0](https://github.com/espressif/esp-protocols/commits/mdns-v1.13.0)
+
+### Features
+
+- Use mdns_cache for browse notifications ([ff5bf666](https://github.com/espressif/esp-protocols/commit/ff5bf666))
+
+### Bug Fixes
+
+- Fix mdns parser to expand per one service question ([c56c725d](https://github.com/espressif/esp-protocols/commit/c56c725d))
+- Fix mdns_mem_strndup() in host unit test stub ([18d5421d](https://github.com/espressif/esp-protocols/commit/18d5421d))
+
+## [1.12.0](https://github.com/espressif/esp-protocols/commits/mdns-v1.12.0)
+
+### Features
+
+- add hostname change callback ([c2cd90b0](https://github.com/espressif/esp-protocols/commit/c2cd90b0))
+- Make mDNS browse feature optional ([2e0c2540](https://github.com/espressif/esp-protocols/commit/2e0c2540))
+
+### Bug Fixes
+
+- Update supported/tested IDF version matrix ([e8427217](https://github.com/espressif/esp-protocols/commit/e8427217))
+- Fix mdns browse SYNC vs. END race ([1b83e978](https://github.com/espressif/esp-protocols/commit/1b83e978))
+- Only depend on esp_wifi when Wi-Fi is enabled ([47724b7d](https://github.com/espressif/esp-protocols/commit/47724b7d), [#835](https://github.com/espressif/esp-protocols/issues/835))
+- Update host test to check goodbye and browse dupl ([ab03980d](https://github.com/espressif/esp-protocols/commit/ab03980d))
+- Fix mdns_browse_new() return dangling pointer on duplicated browsers ([e063449c](https://github.com/espressif/esp-protocols/commit/e063449c))
+- Create static task only when SPIRAM-task-alloc is ON ([6f31f27f](https://github.com/espressif/esp-protocols/commit/6f31f27f))
+- validate subtype label position ([a09b24fe](https://github.com/espressif/esp-protocols/commit/a09b24fe))
+- ignore subtype SRV and TXT questions ([7910501d](https://github.com/espressif/esp-protocols/commit/7910501d))
+- distinguish subtype queries from instances ([b9103169](https://github.com/espressif/esp-protocols/commit/b9103169))
+- Don't free a browse result already freed by an earlier sync batch ([9057f2d9](https://github.com/espressif/esp-protocols/commit/9057f2d9))
+
+### Updated
+
+- test(mdns): add hostname callback target test ([4c8b76dd](https://github.com/espressif/esp-protocols/commit/4c8b76dd))
+- test(mdns): add hostname callback host test ([1f35d5f3](https://github.com/espressif/esp-protocols/commit/1f35d5f3))
+- test(mdns): cover subtype query handling ([c14ed4fc](https://github.com/espressif/esp-protocols/commit/c14ed4fc))
+- refactor(mdns): share debug name formatting ([8c7bc865](https://github.com/espressif/esp-protocols/commit/8c7bc865))
+
 ## [1.11.3](https://github.com/espressif/esp-protocols/commits/mdns-v1.11.3)
 
 ### Features

@@ -215,6 +215,8 @@ esp_err_t esp_secure_cert_tlv_set_partition(const esp_partition_t *partition);
  *      - ESP_OK    Integrity TLV found and SHA256 verification passed
  *      - ESP_FAIL  Integrity TLV not found or SHA256 verification failed
  *      - ESP_ERR_NOT_FOUND Integrity TLV not present in partition
+ *      - ESP_ERR_INVALID_STATE The TLV list in the partition is malformed, so
+ *        the absence of the integrity TLV cannot be established
  */
 esp_err_t esp_secure_cert_verify_partition_integrity(void);
 

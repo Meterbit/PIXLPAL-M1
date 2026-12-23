@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2025-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -25,6 +25,19 @@ static mdns_tx_packet_t *s_tx_queue_head;
 
 #ifndef ARRAY_SIZE
 #define ARRAY_SIZE(array) (sizeof(array) / sizeof((array)[0]))
+#endif
+
+#if CONFIG_MDNS_TX_QUEUE_MAX > 0
+static bool tx_queue_is_full(void)
+{
+    size_t n = 0;
+    for (mdns_tx_packet_t *q = s_tx_queue_head;
+            q != NULL && n < CONFIG_MDNS_TX_QUEUE_MAX;
+            q = q->next) {
+        n++;
+    }
+    return n >= CONFIG_MDNS_TX_QUEUE_MAX;
+}
 #endif
 
 /**
@@ -202,6 +215,7 @@ void mdns_priv_free_tx_packet(mdns_tx_packet_t *packet)
         q = next;
     }
     queueFree(mdns_out_answer_t, packet->answers);
+    queueFree(mdns_out_answer_t, packet->known_answers);
     queueFree(mdns_out_answer_t, packet->servers);
     queueFree(mdns_out_answer_t, packet->additional);
     mdns_mem_free(packet);
@@ -257,7 +271,7 @@ static bool create_answer_from_service(mdns_tx_packet_t *packet, mdns_service_t 
 {
     mdns_host_item_t *host = get_host_item(service->hostname);
     bool is_delegated = (host != mdns_priv_get_self_host());
-    bool is_instance_question = !mdns_utils_str_null_or_empty(question->host);
+    bool is_instance_question = !question->sub && !mdns_utils_str_null_or_empty(question->host);
     if ((question->type == MDNS_TYPE_ANY) && is_instance_question) {
         // Instance-scoped ANY queries expect the resolved data (SRV/TXT) to be
         // part of the answer section so that queriers can stop searching as soon
@@ -413,6 +427,7 @@ static bool append_host_question(mdns_out_question_t **questions, const char *ho
     q->service = NULL;
     q->proto = NULL;
     q->domain = MDNS_UTILS_DEFAULT_DOMAIN;
+    q->subtype = NULL;
     q->own_dynamic_memory = false;
     if (question_exists(q, *questions)) {
         mdns_mem_free(q);
@@ -540,6 +555,12 @@ void mdns_priv_create_answer_from_parsed_packet(mdns_parsed_packet_t *parsed_pac
     uint32_t out_record_nums = 0;
     while (q) {
         shared = q->type == MDNS_TYPE_PTR || q->type == MDNS_TYPE_SDPTR || !parsed_packet->probe;
+        // DNS-SD subtypes only define PTR records at the subtype owner name.
+        // Do not interpret the subtype label as an instance name for SRV/TXT.
+        if (q->sub && (q->type == MDNS_TYPE_SRV || q->type == MDNS_TYPE_TXT)) {
+            q = q->next;
+            continue;
+        }
         if (q->type == MDNS_TYPE_SRV || q->type == MDNS_TYPE_TXT) {
             mdns_srv_item_t *service = mdns_utils_get_service_item_instance(q->host, q->service, q->proto, NULL);
             if (service == NULL) {  // Service not found, but we continue to the next question
@@ -636,6 +657,7 @@ void mdns_priv_create_answer_from_parsed_packet(mdns_parsed_packet_t *parsed_pac
             q->proto = NULL;
             out_question->domain = q->domain;
             q->domain = NULL;
+            out_question->subtype = q->sub ? out_question->host : NULL;
             out_question->next = NULL;
             out_question->own_dynamic_memory = true;
             queueToEnd(mdns_out_question_t, packet->questions, out_question);
@@ -656,6 +678,12 @@ void mdns_priv_create_answer_from_parsed_packet(mdns_parsed_packet_t *parsed_pac
 
     static uint8_t share_step = 0;
     if (shared) {
+#if CONFIG_MDNS_TX_QUEUE_MAX > 0
+        if (tx_queue_is_full()) {
+            mdns_priv_free_tx_packet(packet);
+            return;
+        }
+#endif
         mdns_priv_send_after(packet, 25 + (share_step * 25));
         share_step = (share_step + 1) & 0x03;
     } else {
@@ -746,7 +774,7 @@ static uint16_t append_question(uint8_t *packet, uint16_t *index, mdns_out_quest
 {
     uint8_t part_length;
 #ifdef CONFIG_MDNS_RESPOND_REVERSE_QUERIES
-    if (q->host && (strstr(q->host, "in-addr") || strstr(q->host, "ip6"))) {
+    if (!q->subtype && q->host && (strstr(q->host, "in-addr") || strstr(q->host, "ip6"))) {
         part_length = append_fqdn_dots(packet, index, q->host, false);
         if (!part_length) {
             return 0;
@@ -754,9 +782,12 @@ static uint16_t append_question(uint8_t *packet, uint16_t *index, mdns_out_quest
     } else
 #endif /* CONFIG_MDNS_RESPOND_REVERSE_QUERIES */
     {
-        const char *str[4];
+        const char *str[5];
         uint8_t str_index = 0;
-        if (q->host) {
+        if (q->subtype) {
+            str[str_index++] = q->subtype;
+            str[str_index++] = MDNS_SUB_STR;
+        } else if (q->host) {
             str[str_index++] = q->host;
         }
         if (q->service) {
@@ -1267,7 +1298,8 @@ static uint8_t append_answer(uint8_t *packet, uint16_t *index, mdns_out_answer_t
                                                                                                   MDNS_IP_PROTOCOL_V4)) {
                 return 0;
             }
-            if (esp_netif_get_ip_info(mdns_priv_get_esp_netif(tcpip_if), &if_ip_info)) {
+            // No IPv4 address (e.g. IPv6-only netif with DHCP client stopped): don't advertise A 0.0.0.0
+            if (esp_netif_get_ip_info(mdns_priv_get_esp_netif(tcpip_if), &if_ip_info) || if_ip_info.ip.addr == 0) {
                 return 0;
             }
             if (append_a_record(packet, index, mdns_priv_get_global_hostname(), if_ip_info.ip.addr, answer->flush, answer->bye) <= 0) {
@@ -1277,7 +1309,7 @@ static uint8_t append_answer(uint8_t *packet, uint16_t *index, mdns_out_answer_t
                 return 1;
             }
             mdns_if_t other_if = mdns_priv_netif_get_other_interface(tcpip_if);
-            if (esp_netif_get_ip_info(mdns_priv_get_esp_netif(other_if), &if_ip_info)) {
+            if (esp_netif_get_ip_info(mdns_priv_get_esp_netif(other_if), &if_ip_info) || if_ip_info.ip.addr == 0) {
                 return 1;
             }
             if (append_a_record(packet, index, mdns_priv_get_global_hostname(), if_ip_info.ip.addr, answer->flush, answer->bye) > 0) {
@@ -1332,6 +1364,88 @@ static uint8_t append_answer(uint8_t *packet, uint16_t *index, mdns_out_answer_t
     return 0;
 }
 
+#ifdef CONFIG_MDNS_ENABLE_BROWSE
+static bool append_known_ptr(uint8_t *packet, uint16_t *index, uint16_t *owner_offset, uint16_t *service_offset,
+                             const mdns_out_answer_t *a)
+{
+    // index & offset cursors are only updated after encoding a complete RR
+    uint16_t pos = *index;
+    uint16_t owner_pos = *owner_offset;
+    uint16_t service_pos = *service_offset;
+
+    if (owner_pos > 0) {
+        if (!mdns_utils_append_u16(packet, &pos, MDNS_NAME_REF | owner_pos)) {
+            return false;
+        }
+    } else {
+        owner_pos = pos;
+        if (a->custom_subtype && (!append_string(packet, &pos, a->custom_subtype) ||
+                                  !append_string(packet, &pos, MDNS_SUB_STR))) {
+            return false;
+        }
+        service_pos = pos;
+        if (!append_string(packet, &pos, a->custom_service) ||
+                !append_string(packet, &pos, a->custom_proto) ||
+                !append_string(packet, &pos, MDNS_UTILS_DEFAULT_DOMAIN) ||
+                !mdns_utils_append_u8(packet, &pos, 0)) {
+            return false;
+        }
+    }
+
+    if (!append_type(packet, &pos, MDNS_ANSWER_PTR, false, a->known_ttl)) {
+        return false;
+    }
+
+    uint16_t rdata = pos;
+    if (!append_string(packet, &pos, a->custom_instance) ||
+            !mdns_utils_append_u16(packet, &pos, MDNS_NAME_REF | service_pos)) {
+        return false;
+    }
+    set_u16(packet, rdata - 2, pos - rdata);
+
+    *index = pos;
+    *owner_offset = owner_pos;
+    *service_offset = service_pos;
+    return true;
+}
+
+static void dispatch_known_answers(mdns_tx_packet_t *p, uint8_t *packet, uint16_t index)
+{
+    const mdns_out_answer_t *a = p->known_answers;
+    uint16_t owner_offset = 0;
+    uint16_t service_offset = 0;
+
+    do {
+        uint16_t count = 0;
+        while (a) {
+            if (append_known_ptr(packet, &index, &owner_offset, &service_offset, a)) {
+                count++;
+            } else if (index != MDNS_HEAD_LEN) {
+                break;
+            }
+            // Advance on success, or skip an oversized abnormal record that cannot fit in even an empty packet
+            // (fail to append and index == MDNS_HEAD_LEN).
+            a = a->next;
+        }
+
+        set_u16(packet, MDNS_HEAD_FLAGS_OFFSET, p->flags | (a ? MDNS_FLAGS_DISTRIBUTED : 0));
+        set_u16(packet, MDNS_HEAD_ANSWERS_OFFSET, count);
+
+        DBG_TX_PACKET(p, packet, index);
+        mdns_priv_if_write(p->tcpip_if, p->ip_protocol, &p->dst, p->port, packet, index);
+
+        if (a) {
+            // RFC 6762 section 7.2: only the first datagram contains the question.
+            memset(packet, 0, MDNS_HEAD_LEN);
+            set_u16(packet, MDNS_HEAD_ID_OFFSET, p->id);
+            index = MDNS_HEAD_LEN;
+            owner_offset = 0;
+            service_offset = 0;
+        }
+    } while (a);
+}
+#endif
+
 /**
  * @brief  sends a packet
  *
@@ -1358,6 +1472,12 @@ void mdns_priv_dispatch_tx_packet(mdns_tx_packet_t *p)
         q = q->next;
     }
     set_u16(packet, MDNS_HEAD_QUESTIONS_OFFSET, count);
+#ifdef CONFIG_MDNS_ENABLE_BROWSE
+    if (p->known_answers) {
+        dispatch_known_answers(p, packet, index);
+        return;
+    }
+#endif
 
     count = 0;
     a = p->answers;
@@ -1413,6 +1533,7 @@ mdns_tx_packet_t *mdns_priv_create_probe_packet(mdns_if_t tcpip_if, mdns_ip_prot
         q->service = services[i]->service->service;
         q->proto = services[i]->service->proto;
         q->domain = MDNS_UTILS_DEFAULT_DOMAIN;
+        q->subtype = NULL;
         q->own_dynamic_memory = false;
         if (!q->host || question_exists(q, packet->questions)) {
             mdns_mem_free(q);
@@ -1537,7 +1658,7 @@ void mdns_priv_send_bye(mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol, mdns
 /**
  * @brief  Send bye for particular subtypes
  */
-void mdns_priv_send_bye_subtype(mdns_srv_item_t *service, const char *instance_name, mdns_subtype_t *remove_subtypes)
+void mdns_priv_send_bye_subtype(mdns_srv_item_t *service, mdns_subtype_t *remove_subtypes)
 {
     uint8_t i, j;
     for (i = 0; i < MDNS_MAX_INTERFACES; i++) {
@@ -1568,7 +1689,9 @@ void mdns_priv_send_bye_subtype(mdns_srv_item_t *service, const char *instance_n
                     if (a->type == MDNS_TYPE_PTR && a->service) {
                         const mdns_subtype_t *current_subtype = remove_subtypes;
                         while (current_subtype) {
-                            count += (append_subtype_ptr_record(pkt, &index, instance_name, current_subtype->subtype, a->service->service, a->service->proto, a->flush, a->bye) > 0);
+                            count += (append_subtype_ptr_record(pkt, &index, mdns_utils_get_service_instance_name(a->service),
+                                                                current_subtype->subtype, a->service->service, a->service->proto,
+                                                                a->flush, a->bye) > 0);
                             current_subtype = current_subtype->next;
                         }
                     }
@@ -1734,6 +1857,7 @@ void mdns_priv_send_packets(void)
             if (!mdns_priv_queue_action(action)) {
                 mdns_mem_free(action);
                 p->queued = false;
+                break;
             }
         } else {
             HOOK_MALLOC_FAILED;
@@ -1883,7 +2007,7 @@ void mdns_priv_send_action(mdns_action_t *action, mdns_action_subtype_t type)
     }
     if (type == ACTION_RUN) {
         send_packet(action->data.tx_handle.packet);
-    } else if (type == ACTION_CLEANUP) {
-        mdns_priv_free_tx_packet(action->data.tx_handle.packet);
     }
+    // ACTION_CLEANUP: do not free the packet. Until send_packet() unlinks it, the packet is still
+    // in the TX queue, which owns it and frees it (e.g. in mdns_priv_clear_tx_queue())
 }

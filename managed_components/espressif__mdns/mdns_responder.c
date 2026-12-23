@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2015-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2015-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -16,8 +16,15 @@
 #include "mdns_pcb.h"
 #include "mdns_service.h"
 
+typedef struct mdns_hostname_changed_callback_s {
+    mdns_hostname_changed_cb_t cb;
+    void *arg;
+    struct mdns_hostname_changed_callback_s *next;
+} mdns_hostname_changed_callback_t;
+
 typedef struct mdns_server_s {
     const char *hostname;
+    mdns_hostname_changed_callback_t *hostname_changed_cbs;
     const char *instance;
     mdns_srv_item_t *services;
     mdns_host_item_t *host_list;
@@ -59,6 +66,17 @@ static void free_delegated_hostnames(void)
     s_server->host_list = NULL;
 }
 
+static void free_hostname_changed_callbacks(void)
+{
+    mdns_hostname_changed_callback_t *callback = s_server->hostname_changed_cbs;
+    while (callback != NULL) {
+        mdns_hostname_changed_callback_t *next = callback->next;
+        mdns_mem_free(callback);
+        callback = next;
+    }
+    s_server->hostname_changed_cbs = NULL;
+}
+
 void mdns_priv_responder_free(void)
 {
     if (s_server->action_sema != NULL) {
@@ -71,6 +89,7 @@ void mdns_priv_responder_free(void)
     mdns_mem_free((char *)s_server->hostname);
     mdns_mem_free((char *)s_server->instance);
     free_delegated_hostnames();
+    free_hostname_changed_callbacks();
     mdns_mem_free(s_server);
     s_server = NULL;
 }
@@ -98,11 +117,19 @@ mdns_host_item_t *mdns_priv_get_self_host(void)
 void mdns_priv_set_global_hostname(const char *hostname)
 {
     if (s_server) {
+        bool hostname_changed = s_server->hostname != hostname &&
+                                (!s_server->hostname || !hostname || strcmp(s_server->hostname, hostname) != 0);
         if (s_server->hostname) {
             mdns_mem_free((void *)s_server->hostname);
         }
         s_server->hostname = hostname;
         s_server->self_host.hostname = hostname;
+        if (hostname_changed) {
+            for (mdns_hostname_changed_callback_t *callback = s_server->hostname_changed_cbs;
+                    callback != NULL; callback = callback->next) {
+                callback->cb(hostname, callback->arg);
+            }
+        }
     }
 }
 
@@ -551,9 +578,7 @@ void mdns_priv_responder_action(mdns_action_t *action, mdns_action_subtype_t typ
         case ACTION_HOSTNAME_SET:
             send_bye_all_pcbs_no_instance(true);
             mdns_priv_remap_self_service_hostname(s_server->hostname, action->data.hostname_set.hostname);
-            mdns_mem_free((char *)s_server->hostname);
-            s_server->hostname = action->data.hostname_set.hostname;
-            s_server->self_host.hostname = action->data.hostname_set.hostname;
+            mdns_priv_set_global_hostname(action->data.hostname_set.hostname);
             mdns_priv_restart_all_pcbs();
             xSemaphoreGive(s_server->action_sema);
             break;
@@ -640,6 +665,38 @@ esp_err_t mdns_hostname_set(const char *hostname)
         return ESP_ERR_NO_MEM;
     }
     xSemaphoreTake(s_server->action_sema, portMAX_DELAY);
+    return ESP_OK;
+}
+
+esp_err_t mdns_register_hostname_changed_callback(mdns_hostname_changed_cb_t cb, void *arg)
+{
+    if (!s_server) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!cb) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    mdns_priv_service_lock();
+    for (mdns_hostname_changed_callback_t *callback = s_server->hostname_changed_cbs;
+            callback != NULL; callback = callback->next) {
+        if (callback->cb == cb && callback->arg == arg) {
+            mdns_priv_service_unlock();
+            return ESP_OK;
+        }
+    }
+
+    mdns_hostname_changed_callback_t *callback = mdns_mem_malloc(sizeof(*callback));
+    if (!callback) {
+        HOOK_MALLOC_FAILED;
+        mdns_priv_service_unlock();
+        return ESP_ERR_NO_MEM;
+    }
+    callback->cb = cb;
+    callback->arg = arg;
+    callback->next = s_server->hostname_changed_cbs;
+    s_server->hostname_changed_cbs = callback;
+    mdns_priv_service_unlock();
     return ESP_OK;
 }
 
@@ -909,13 +966,16 @@ static mdns_txt_item_t *copy_txt_items(mdns_txt_linked_item_t *items, uint8_t **
         memcpy(key, tmp->key, key_len);
         key[key_len] = 0;
         ret[ret_index].key = key;
-        char *value = (char *)mdns_mem_malloc(tmp->value_len + 1);
-        if (!value) {
-            HOOK_MALLOC_FAILED;
-            goto handle_error;
+        char *value = NULL;
+        if (tmp->value) {
+            value = (char *)mdns_mem_malloc(tmp->value_len + 1);
+            if (!value) {
+                HOOK_MALLOC_FAILED;
+                goto handle_error;
+            }
+            memcpy(value, tmp->value, tmp->value_len);
+            value[tmp->value_len] = 0;
         }
-        memcpy(value, tmp->value, tmp->value_len);
-        value[tmp->value_len] = 0;
         ret[ret_index].value = value;
         (*txt_value_len)[ret_index] = tmp->value_len;
         ret_index++;
@@ -945,7 +1005,21 @@ static mdns_ip_addr_t *copy_delegated_host_address_list(char *hostname)
     return NULL;
 }
 
-static mdns_result_t *lookup_service(const char *instance, const char *service, const char *proto, size_t max_results, bool selfhost)
+static bool service_has_subtype(const mdns_service_t *service, const char *subtype)
+{
+    if (!subtype) {
+        return true;
+    }
+    for (const mdns_subtype_t *item = service->subtype; item; item = item->next) {
+        if (!strcasecmp(item->subtype, subtype)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static mdns_result_t *lookup_service(const char *instance, const char *service, const char *proto, const char *subtype,
+                                     size_t max_results, bool selfhost)
 {
     if (mdns_utils_str_null_or_empty(service) || mdns_utils_str_null_or_empty(proto)) {
         return NULL;
@@ -962,9 +1036,9 @@ static mdns_result_t *lookup_service(const char *instance, const char *service, 
         bool is_service_selfhosted = !mdns_utils_str_null_or_empty(s_server->hostname) && !strcasecmp(s_server->hostname, srv->hostname);
         bool is_service_delegated = mdns_utils_str_null_or_empty(s_server->hostname) || strcasecmp(s_server->hostname, srv->hostname);
         if ((selfhost && is_service_selfhosted) || (!selfhost && is_service_delegated)) {
-            if (!strcasecmp(srv->service, service) && !strcasecmp(srv->proto, proto) &&
+            if (!strcasecmp(srv->service, service) && !strcasecmp(srv->proto, proto) && service_has_subtype(srv, subtype) &&
                     (mdns_utils_str_null_or_empty(instance) || mdns_utils_instance_name_match(srv->instance, instance))) {
-                mdns_result_t *item = (mdns_result_t *)mdns_mem_malloc(sizeof(mdns_result_t));
+                mdns_result_t *item = (mdns_result_t *)mdns_mem_calloc(1, sizeof(mdns_result_t));
                 if (!item) {
                     HOOK_MALLOC_FAILED;
                     goto handle_error;
@@ -1122,10 +1196,11 @@ esp_err_t mdns_service_txt_item_set_for_host_with_explicit_value_len(const char 
     ESP_GOTO_ON_FALSE(s, ESP_ERR_NOT_FOUND, err, TAG, "Service doesn't exist");
 
     mdns_service_t *srv = s->service;
-    if (value_len > 0) {
-        value = (char *) mdns_mem_malloc(value_len);
+    if (value_arg) {
+        value = (char *) mdns_mem_malloc(value_len + 1);
         ESP_GOTO_ON_FALSE(value, ESP_ERR_NO_MEM, out_of_mem, TAG, "Out of memory");
         memcpy(value, value_arg, value_len);
+        value[value_len] = '\0';
     } else {
         value_len = 0;
     }
@@ -1294,7 +1369,7 @@ esp_err_t mdns_service_subtype_remove_for_host(const char *instance_name, const 
     ESP_GOTO_ON_FALSE(remove_subtypes->subtype, ESP_ERR_NO_MEM, out_of_mem, TAG, "Out of memory");
     remove_subtypes->next = NULL;
 
-    mdns_priv_send_bye_subtype(s, instance_name, remove_subtypes);
+    mdns_priv_send_bye_subtype(s, remove_subtypes);
     free_subtype(remove_subtypes);
 err:
     mdns_priv_service_unlock();
@@ -1440,7 +1515,7 @@ esp_err_t mdns_service_subtype_update_multiple_items_for_host(const char *instan
     mdns_subtype_t *goodbye_subtype = service_find_subtype_needed_sendbye(s->service, subtype, num_items);
 
     if (goodbye_subtype) {
-        mdns_priv_send_bye_subtype(s, instance_name, goodbye_subtype);
+        mdns_priv_send_bye_subtype(s, goodbye_subtype);
     }
 
     free_subtype(goodbye_subtype);
@@ -1602,7 +1677,23 @@ esp_err_t mdns_lookup_delegated_service(const char *instance, const char *servic
         return ESP_ERR_INVALID_ARG;
     }
     mdns_priv_service_lock();
-    *result = lookup_service(instance, service, proto, max_results, false);
+    *result = lookup_service(instance, service, proto, NULL, max_results, false);
+    mdns_priv_service_unlock();
+    return ESP_OK;
+}
+
+esp_err_t mdns_lookup_delegated_service_with_subtype(const char *instance, const char *service, const char *proto,
+                                                     const char *subtype, size_t max_results, mdns_result_t **result)
+{
+    if (!s_server) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!result || mdns_utils_str_null_or_empty(service) || mdns_utils_str_null_or_empty(proto) ||
+            mdns_utils_str_null_or_empty(subtype)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    mdns_priv_service_lock();
+    *result = lookup_service(instance, service, proto, subtype, max_results, false);
     mdns_priv_service_unlock();
     return ESP_OK;
 }
@@ -1617,7 +1708,23 @@ esp_err_t mdns_lookup_selfhosted_service(const char *instance, const char *servi
         return ESP_ERR_INVALID_ARG;
     }
     mdns_priv_service_lock();
-    *result = lookup_service(instance, service, proto, max_results, true);
+    *result = lookup_service(instance, service, proto, NULL, max_results, true);
+    mdns_priv_service_unlock();
+    return ESP_OK;
+}
+
+esp_err_t mdns_lookup_selfhosted_service_with_subtype(const char *instance, const char *service, const char *proto,
+                                                      const char *subtype, size_t max_results, mdns_result_t **result)
+{
+    if (!s_server) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!result || mdns_utils_str_null_or_empty(service) || mdns_utils_str_null_or_empty(proto) ||
+            mdns_utils_str_null_or_empty(subtype)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    mdns_priv_service_lock();
+    *result = lookup_service(instance, service, proto, subtype, max_results, true);
     mdns_priv_service_unlock();
     return ESP_OK;
 }

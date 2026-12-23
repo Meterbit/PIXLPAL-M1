@@ -20,6 +20,10 @@ if(CONFIG_TEST_ESP_SECURE_CERT_WRITE)
     list(APPEND src_dir "write")
 endif()
 
+if(CONFIG_TEST_ESP_SECURE_CERT_TLV_MALFORMED)
+    list(APPEND src_dir "tlv_malformed")
+endif()
+
 # Check IDF version for WHOLE_ARCHIVE support (available from IDF 5.0)
 if(IDF_VERSION_MAJOR GREATER_EQUAL 5)
     idf_component_register(

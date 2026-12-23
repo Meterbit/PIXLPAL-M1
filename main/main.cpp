@@ -2,18 +2,18 @@
 #include "mtb_system.h"
 #include "mtb_engine.h"
 #include "mtb_wifi.h"
-#include "mtb_ota.h"
 #include "mtb_littleFs.h"
-#include "mtb_ble.h"
 #include "esp_heap_caps.h"
 #include <HardwareSerial.h>
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 #include "my_secret_keys.h"
 
+// MTB_CHECK 
+
 using namespace std;
 
-extern Mtb_Applications_FullScreen *exampleWriteText_App;
+extern Mtb_Applications_StatusBar *example_Nvs_Storage_App;
 
 static const char TAG[] = "PXP-MAIN";
 
@@ -23,14 +23,13 @@ extern "C" void app_main(){
     mtb_LittleFS_Init();
     mtb_RotaryEncoder_Init();
     mtb_System_Init();
-    mtb_Ble_Comm_Init();
     mtb_Wifi_Init();
 
     // Cycling through a number of user selected apps, or Launch the Last Executed App or Launch a particular App after boot-up
     if (cycling_Apps.appsCycleActive == true) mtb_Launch_This_Service(mtb_App_Cycling_Sv);
     else mtb_Identify_App_By_ID(lastSavedApp, LAUNCH_PXP_APP);
 
-    // mtb_Launch_This_App(exampleWriteText_App);
+    //mtb_Launch_This_App(example_Nvs_Storage_App);
 
     // Declare Variable for monitoring Free/Available internal SRAM
     size_t free_sram = 0;

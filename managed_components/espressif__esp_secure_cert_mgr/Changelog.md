@@ -1,5 +1,19 @@
 # This file contains the list of changes across different versions
 
+## v2.9.4
+* Fix out-of-bounds read and infinite loop in the TLV lookup when a TLV header in the `esp_secure_cert` partition has a corrupted length. The TLV walk and the TLV integrity check are now bounded to the partition size. (https://github.com/espressif/esp_secure_cert_mgr/issues/34)
+* Fix double free in `esp_secure_cert_free_ds_ctx()` for the TLV format when legacy format support is enabled.
+* Fix double free of the output buffer when the derived ECDSA key fails to convert to DER format.
+* Reject HMAC encrypted TLVs whose length is not larger than the AES-GCM tag length.
+* Reject a `DS_DATA` TLV whose length does not match `esp_ds_data_t` in `esp_secure_cert_get_ds_ctx()`, so a truncated entry cannot cause an out-of-bounds read by the DS peripheral.
+* The `DS_DATA` length check rejects an ESP32-C5 DS partition that an `esp_secure_cert_tool` older than 2.6.2 generated. Such a partition holds a `DS_DATA` record of 1604 bytes, but the firmware on this target expects 1220 bytes. Regenerate the partition with tool version 2.6.2 or later. See `tools/Changelog.md`.
+* Return an error from the TLV write APIs when the existing partition contains a malformed TLV, instead of writing from the start of the partition and overwriting the existing entries.
+* A TLV record whose stored length runs past the end of the partition is now treated as the end of the list for read lookups, so entries found and verified before it are still returned. The lookup for the end of the list, used by the TLV write APIs, still reports an error.
+* `esp_secure_cert_verify_partition_integrity()` now returns `ESP_ERR_INVALID_STATE` when the TLV list is malformed, instead of reporting `ESP_ERR_NOT_FOUND` as if no integrity TLV were present.
+
+## v2.9.3
+* Fix heap overflow / uninitialized read in `esp_secure_cert_tlv_get_ds_ctx()` when the `DS_CONTEXT` TLV is missing or fails CRC validation.
+
 ## v2.9.2eck
 * Added new TLV (`ESP_SECURE_CERT_INTEGRITY_TLV`) to store sha256 esp-secure-cert partition.
 * Added new API, use to verify the integrity of esp-secure-cert partition using `ESP_SECURE_CERT_INTEGRITY_TLV`.

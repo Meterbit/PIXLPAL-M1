@@ -28,7 +28,6 @@
 #include <freertos/event_groups.h>
 #include "encoder.h"
 #include "button.h"
-#include "mtb_ble.h"
 #include "Arduino.h"
 #include <ArduinoJson.h>
 #include "mtb_nvs.h"

@@ -13,7 +13,6 @@
 #include "esp_sntp.h"
 #include "mtb_ntp.h"
 #include "mtb_nvs.h"
-#include "mtb_ota.h"
 #include "mtb_engine.h"
 #include "mtb_buzzer.h"
 

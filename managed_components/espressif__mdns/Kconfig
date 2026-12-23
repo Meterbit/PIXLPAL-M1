@@ -32,6 +32,16 @@ menu "mDNS"
         help
             Allows setting the length of mDNS action queue.
 
+    config MDNS_TX_QUEUE_MAX
+        int "Max deferred mDNS responses queued for transmit"
+        range 0 256
+        default 0
+        help
+            Maximum mdns_tx_packet_t entries held on the deferred transmit
+            list. 0 keeps the list unbounded (existing behaviour).
+            A positive value drops a further deferred query response instead
+            of queueing it. Probe and announce packets are still queued.
+
     config MDNS_TASK_STACK_SIZE
         int "mDNS task stack size"
         default 4096
@@ -161,6 +171,20 @@ menu "mDNS"
         default y
         help
             Enable for the console cli to be available on the device.
+            When disabled, mdns does not depend on the console component at all.
+            With the IDF build system v1 the console component has to be part
+            of the build when this is enabled; projects that trim the component
+            list (COMPONENTS, EXCLUDE_COMPONENTS or MINIMAL_BUILD) need to
+            include it or disable this option. With build system v2 mdns
+            requires console itself when this is enabled.
+
+    config MDNS_ENABLE_BROWSE
+        bool "Enable mDNS browse (continuous service and record discovery)"
+        default y
+        help
+            Enable continuous service and record browse APIs, their cache,
+            and the related receive/send paths. Disable to save flash memory
+            when the application only advertises services or uses one-shot queries.
 
     config MDNS_RESPOND_REVERSE_QUERIES
         bool "Enable responding to IPv4 reverse queries"

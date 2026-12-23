@@ -16,7 +16,6 @@
 #include <OpenAI.h>
 #include "LittleFS.h"
 #include "esp_heap_caps.h"
-#include "mtb_ble.h"
 #include "my_secret_keys.h"
 
 //#define NUM_CHANNELS 1

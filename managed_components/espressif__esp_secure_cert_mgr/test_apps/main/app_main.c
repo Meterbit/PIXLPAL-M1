@@ -84,6 +84,9 @@ static void run_all_tests(void)
 #if CONFIG_TEST_ESP_SECURE_CERT_WRITE
     RUN_TEST_GROUP(write);
 #endif
+#if CONFIG_TEST_ESP_SECURE_CERT_TLV_MALFORMED
+    RUN_TEST_GROUP(tlv_malformed);
+#endif
 }
 
 /**

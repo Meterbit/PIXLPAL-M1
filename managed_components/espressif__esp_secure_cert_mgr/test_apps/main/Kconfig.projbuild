@@ -36,6 +36,30 @@ menu "Test Apps Configuration"
         help
             Enable this option to test the secure verification operations with corrupt secure cert partition.
 
+    config TEST_ESP_SECURE_CERT_TLV_MALFORMED
+        bool "Test the TLV walk against malformed partitions"
+        default n
+        help
+            Enable this option to test the TLV lookup against deliberately
+            malformed esp_secure_cert partitions, see
+            https://github.com/espressif/esp_secure_cert_mgr/issues/34
+
+    choice TEST_APP_TLV_MALFORMED_IMAGE
+        prompt "Malformed partition image under test"
+        depends on TEST_ESP_SECURE_CERT_TLV_MALFORMED
+        default TEST_APP_TLV_MALFORMED_OOB_LENGTH
+        help
+            Select which malformed partition image the test expectations are
+            written for. The image itself is written to flash by the test
+            fixture, not by the firmware.
+
+        config TEST_APP_TLV_MALFORMED_OOB_LENGTH
+            bool "A record whose length runs past the end of the partition"
+
+        config TEST_APP_TLV_MALFORMED_WRAP_ZERO
+            bool "A record whose total length wraps to zero in 16 bits"
+    endchoice
+
     config TEST_ESP_SECURE_CERT_WRITE
         bool "Test write operations"
         default n

@@ -20,7 +20,7 @@ struct Stocks_Stat_t {
   int16_t stockChangeInterval;
 };
 
-// Default Stock
+
 EXT_RAM_BSS_ATTR Stocks_Stat_t currentStocks;
 
 EXT_RAM_BSS_ATTR SemaphoreHandle_t changeDispStock_Sem = NULL;
@@ -48,6 +48,7 @@ Mtb_Applications* finnhub_Stats_App_GetInstance() {
     if (!finnhub_Stats_App) finnhub_Stats_App = new Mtb_Applications_StatusBar(finhubStats_App_Task, &finhubStats_Task_H, "Finnhub Stats", {4,0}, 6144);
     return finnhub_Stats_App;
 }
+
 MTB_REGISTER_APP(finnhub_Stats_App, 4, 0)
 
 void finhubStats_App_Task(void* dApplication){
@@ -56,6 +57,7 @@ void finhubStats_App_Task(void* dApplication){
     THIS_APP->mtb_App_Set_Ble_Comm_Fns(showParticularStock, add_RemoveStockSymbol, setStockChangeInterval, saveAPI_key);
     THIS_APP->mtb_App_Init();
     //************************************************************************************ */
+    // Default Stock
     currentStocks = (Stocks_Stat_t){
             "AAPL",
             "USD",
@@ -64,6 +66,7 @@ void finhubStats_App_Task(void* dApplication){
             1,
             30
         };
+        
     mtb_Read_Nvs_Struct("stocksStat", &currentStocks, sizeof(Stocks_Stat_t));
 
     time_t present = 0;
@@ -124,7 +127,6 @@ static HTTPClient http;
 while (THIS_APP_IS_ACTIVE == pdTRUE){
     snprintf(apiUrl, sizeof(apiUrl), "https://finnhub.io/api/v1/quote?symbol=%s&token=%s", currentStocks.stockID.c_str(), currentStocks.apiToken);
     //ESP_LOGI(TAG, "OUR FINAL URL IS: %s \n", apiUrl);
-
 
     while ((Mtb_Applications::internetConnectStatus != true) && (THIS_APP_IS_ACTIVE == pdTRUE)) delay(1000);
     snprintf(stockIconImg.imagePath, sizeof(stockIconImg.imagePath), "/stocks/%s.png", currentStocks.stockID.c_str());
@@ -244,67 +246,6 @@ void readStockSymbols(const char* filename, String stockSymbols[], int& count, c
     f.close();
 }
 
-// void readStockSymbols(const char* filename, String stockSymbols[], int& count, const int maxSymbols){
-    
-//     if (mtb_Prepare_Flash_File_Path(filename)){
-//         ESP_LOGI(TAG, "File path prepared successfully: %s\n", filename);
-//     } else {
-//         ESP_LOGI(TAG, "Failed to prepare file path.\n");
-//         count = 0;
-//         return;
-//     }
-//     // Check if the file exists
-//     if (!LittleFS.exists(filename)) {
-//         // Create a new file if it doesn't exist
-//         File file = LittleFS.open(filename, "w");
-//         if (!file) {
-//             ESP_LOGI(TAG, "Failed to create file.\n");
-//             count = 0;
-//             return;
-//         }
-//         file.close();
-//         ESP_LOGI(TAG, "File created successfully.\n");
-//         count = 0;
-//         return;
-//     }
-    
-//     // Open the file for reading
-//     File file = LittleFS.open(filename, "r");
-//     if (!file) {
-//         ESP_LOGI(TAG, "Failed to open file.\n");
-//         count = 0;
-//         return;
-//     }
-    
-//     // Read the entire content of the file
-//     String content = file.readString();
-//     file.close();
-    
-//     // Parse the CSV data to extract stock symbols
-//     int start = 0;
-//     count = 0;
-//     content.trim();  // Remove leading and trailing whitespace
-//     while (count < maxSymbols && start < content.length()) {
-//         int commaIndex = content.indexOf(',', start);
-//         if (commaIndex == -1) {
-//             // No more commas; read until the end
-//             String symbol = content.substring(start);
-//             symbol.trim();
-//             if (symbol.length() > 0) {
-//                 stockSymbols[count++] = symbol;
-//             }
-//             break;
-//         } else {
-//             String symbol = content.substring(start, commaIndex);
-//             symbol.trim();
-//             if (symbol.length() > 0) {
-//                 stockSymbols[count++] = symbol;
-//             }
-//             start = commaIndex + 1;
-//         }
-//     }
-// }
-
 void buttonChangeDisplayStock(button_event_t button_Data){
             switch (button_Data.type){
             case BUTTON_RELEASED:
@@ -409,3 +350,66 @@ void saveAPI_key(JsonDocument& dCommand){
     strcpy(currentStocks.apiToken, userAPI_Key.c_str());
     mtb_Write_Nvs_Struct("stocksStat", &currentStocks, sizeof(Stocks_Stat_t));
 }
+
+
+
+// void readStockSymbols(const char* filename, String stockSymbols[], int& count, const int maxSymbols){
+    
+//     if (mtb_Prepare_Flash_File_Path(filename)){
+//         ESP_LOGI(TAG, "File path prepared successfully: %s\n", filename);
+//     } else {
+//         ESP_LOGI(TAG, "Failed to prepare file path.\n");
+//         count = 0;
+//         return;
+//     }
+//     // Check if the file exists
+//     if (!LittleFS.exists(filename)) {
+//         // Create a new file if it doesn't exist
+//         File file = LittleFS.open(filename, "w");
+//         if (!file) {
+//             ESP_LOGI(TAG, "Failed to create file.\n");
+//             count = 0;
+//             return;
+//         }
+//         file.close();
+//         ESP_LOGI(TAG, "File created successfully.\n");
+//         count = 0;
+//         return;
+//     }
+    
+//     // Open the file for reading
+//     File file = LittleFS.open(filename, "r");
+//     if (!file) {
+//         ESP_LOGI(TAG, "Failed to open file.\n");
+//         count = 0;
+//         return;
+//     }
+    
+//     // Read the entire content of the file
+//     String content = file.readString();
+//     file.close();
+    
+//     // Parse the CSV data to extract stock symbols
+//     int start = 0;
+//     count = 0;
+//     content.trim();  // Remove leading and trailing whitespace
+//     while (count < maxSymbols && start < content.length()) {
+//         int commaIndex = content.indexOf(',', start);
+//         if (commaIndex == -1) {
+//             // No more commas; read until the end
+//             String symbol = content.substring(start);
+//             symbol.trim();
+//             if (symbol.length() > 0) {
+//                 stockSymbols[count++] = symbol;
+//             }
+//             break;
+//         } else {
+//             String symbol = content.substring(start, commaIndex);
+//             symbol.trim();
+//             if (symbol.length() > 0) {
+//                 stockSymbols[count++] = symbol;
+//             }
+//             start = commaIndex + 1;
+//         }
+//     }
+// }

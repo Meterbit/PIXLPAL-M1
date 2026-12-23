@@ -153,7 +153,7 @@ void cycleAllFlags(JsonDocument& dCommand){
     mtb_Write_Nvs_Struct("worldFlagsData", &worldFlagsInfo, sizeof(WorldFlags_Data_t));
 }
 
-void showCountryName(JsonDocument&){
+void showCountryName(JsonDocument& dCommand){
     worldFlagsInfo.showCountryName = dCommand["showData"].as<bool>();
     mtb_Write_Nvs_Struct("worldFlagsData", &worldFlagsInfo, sizeof(WorldFlags_Data_t));
 }

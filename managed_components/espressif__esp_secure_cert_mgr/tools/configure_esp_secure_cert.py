@@ -21,14 +21,13 @@ esp_secure_cert_data_dir = 'esp_secure_cert_data'
 # it is used when burning HMAC_KEY to efuse
 hmac_key_file = os.path.join(esp_secure_cert_data_dir, 'hmac_key.bin')
 ecdsa_key_file = os.path.join(esp_secure_cert_data_dir, 'ecdsa_key.bin')
-# csv and bin filenames are default filenames
-# for nvs partition files created with this script
+# csv_filename is the default name of the intermediate csv file
+# for the nvs partition created with this script
 csv_filename = os.path.join(esp_secure_cert_data_dir, 'esp_secure_cert.csv')
-bin_filename = os.path.join(esp_secure_cert_data_dir, 'esp_secure_cert.bin')
 # Targets supported by the script
 supported_targets = {'esp32', 'esp32s2', 'esp32c3', 'esp32s3',
                      'esp32c6', 'esp32h2', 'esp32p4', 'esp32c5',
-                     'esp32c61'}
+                     'esp32c61', 'esp32s31'}
 
 
 def cleanup(args):
@@ -40,6 +39,12 @@ def cleanup(args):
 
 
 def main():
+    # Default path of the generated esp_secure_cert partition. The
+    # cust_flash_tlv path below overwrites it with the path that the
+    # generator returns. Keep it local to main() so that the module level
+    # state is not rewritten on every run.
+    bin_filename = os.path.join(esp_secure_cert_data_dir,
+                                'esp_secure_cert.bin')
     parser = argparse.ArgumentParser(description='''
     The python utility helps to configure and provision
     the device with PKI credentials, to generate the esp_secure_cert partition.
@@ -300,8 +305,13 @@ def main():
             return
 
         if args.esp_secure_cert_csv is not None:
-            esp_secure_cert.parse_esp_secure_cert_csv(args.esp_secure_cert_csv)
-
+            try:
+                esp_secure_cert.parse_esp_secure_cert_csv(args.esp_secure_cert_csv)
+            except Exception as e:
+                print(f'{e}')
+                print('ERROR: Aborting without generating an esp_secure_cert '
+                      'partition. Fix the CSV and retry.')
+                sys.exit(-1)
 
         if args.secure_sign:
             bin_filename = esp_secure_cert.generate_esp_secure_cert(args.target_chip, args.port, add_tlv_integrity=False)

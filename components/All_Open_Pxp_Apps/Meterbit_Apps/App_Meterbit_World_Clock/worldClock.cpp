@@ -240,7 +240,7 @@ void setWorldClockColors(JsonDocument& dCommand){
     Mtb_Applications::currentRunningApp->elementRefresh = true;
 }
 
-void setWorldClockMode(JsonDocument&){
+void setWorldClockMode(JsonDocument& dCommand){
     worldClockCities.worldClockMode = dCommand["ClockMode"].as<uint8_t>();
 
     if(worldClockCities.worldClockMode == FIVE_CLOCK_MODE) drawWorldClock5CitiesBkgd();
