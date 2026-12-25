@@ -8,6 +8,13 @@ set(EXTRA_COMPONENT_DIRS    ${CMAKE_SOURCE_DIR}/components/All_Open_Pxp_Apps/Met
                             ${CMAKE_SOURCE_DIR}/components/All_Open_Pxp_Apps/Example_Apps
                             )
 
+# API keys live in my_secret_keys.h, which git ignores. Create it from the template on the first build.
+set(MTB_KEYS_DIR ${CMAKE_SOURCE_DIR}/components/meterbit_engine/include)
+if(NOT EXISTS ${MTB_KEYS_DIR}/my_secret_keys.h)
+    configure_file(${MTB_KEYS_DIR}/my_secret_keys.example.h ${MTB_KEYS_DIR}/my_secret_keys.h COPYONLY)
+    message(STATUS "Created my_secret_keys.h from the template. Add your API keys to it.")
+endif()
+
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 add_compile_definitions(CONFIG_SPIRAM_SUPPORT=1)
 add_compile_definitions(NANOSVG_IMPLEMENTATION=1)
