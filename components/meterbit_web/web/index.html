@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PIXLPAL</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  color-scheme: light dark;
+  --page: #f3f4f6; --card: #ffffff; --text: #16181d; --soft: #5b616e; --line: #d9dce2;
+  --accent: #1f5fd6; --on-accent: #ffffff; --bad: #b3261e; --good: #1b7a3d;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #111317; --card: #1b1e24; --text: #eceef2; --soft: #a2a9b6; --line: #343942;
+    --accent: #7aa7ff; --on-accent: #0d1730; --bad: #ff9a92; --good: #7fd69b;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--page); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 34rem; margin: 0 auto; padding: 1rem 1rem 3rem; }
+header { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin: .5rem 0 1rem; }
+h1 { font-size: 1.4rem; margin: 0; overflow-wrap: anywhere; }
+h2 { font-size: 1.05rem; margin: 0 0 .75rem; }
+section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 1rem; margin-bottom: 1rem; }
+p { margin: 0 0 .75rem; }
+.soft { color: var(--soft); font-size: .92rem; }
+.bad { color: var(--bad); } .good { color: var(--good); }
+label { display: block; font-weight: 600; margin-bottom: .3rem; }
+input, select, button { font: inherit; color: inherit; }
+input[type=text], input[type=password], select {
+  width: 100%; min-height: 44px; padding: .5rem .7rem; background: var(--page); border: 1px solid var(--line); border-radius: 8px;
+}
+input[type=range] { width: 100%; height: 32px; accent-color: var(--accent); }
+button { min-height: 44px; padding: .5rem 1rem; border: 1px solid var(--line); border-radius: 8px; background: transparent; cursor: pointer; }
+button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.field { margin-bottom: 1.1rem; } .field:last-child { margin-bottom: 0; }
+.row { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; } .row > input { flex: 1; width: auto; min-width: 9rem; }
+.between { display: flex; justify-content: space-between; align-items: baseline; }
+.check { font-weight: 400; display: flex; align-items: center; gap: .5rem; min-height: 44px; }
+#networks { list-style: none; margin: 0 0 .75rem; padding: 0; border: 1px solid var(--line); border-radius: 8px; max-height: 19rem; overflow-y: auto; }
+#networks li + li { border-top: 1px solid var(--line); }
+#networks button { width: 100%; border: 0; border-radius: 0; text-align: left; display: flex; justify-content: space-between; gap: 1rem; }
+#networks span:first-child { overflow-wrap: anywhere; }
+#pin { font-size: 1.6rem; letter-spacing: .3em; text-align: center; }
+#lost { position: sticky; top: 0; background: var(--bad); color: var(--page); padding: .5rem 1rem; text-align: center; }
+</style>
+</head>
+<body>
+<div id="lost" role="status" hidden>Can't reach the M1. Trying again…</div>
+<main>
+  <header><h1 id="title">PIXLPAL</h1><span id="status" class="soft"></span></header>
+
+  <section id="pairView" hidden>
+    <h2>Pair this browser</h2>
+    <div id="pairAsk">
+      <p>The M1 will show a 6-digit PIN on its panel. You only need to do this once in each browser.</p>
+      <button class="main" id="showPin">Show the PIN</button>
+    </div>
+    <form id="pairForm" hidden>
+      <label for="pin">PIN on the panel</label>
+      <div class="field"><input type="text" id="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></div>
+      <button class="main">Pair</button>
+    </form>
+    <p id="pairError" class="bad" role="alert"></p>
+  </section>
+
+  <div id="app" hidden>
+    <section>
+      <h2>Wi-Fi</h2>
+      <p id="wifiNow"></p>
+      <p id="wifiResult" role="status" hidden></p>
+      <button id="changeWifi">Change network</button>
+      <div id="wifiPick" hidden>
+        <ul id="networks"></ul>
+        <div class="row"><button id="rescan">Search again</button><button id="otherNetwork">Type a name</button></div>
+      </div>
+      <form id="wifiForm" hidden>
+        <div class="field"><label for="ssid">Network name</label><input type="text" id="ssid" maxlength="31" autocapitalize="none" autocorrect="off" spellcheck="false" required></div>
+        <div class="field">
+          <label for="pass">Password</label>
+          <input type="password" id="pass" maxlength="63" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off">
+          <label class="check"><input type="checkbox" id="showPass"> Show password</label>
+          <span class="soft">Leave it empty if the network has no password. The M1 uses 2.4 GHz networks only.</span>
+        </div>
+        <div class="row"><button class="main" id="join">Connect</button><button type="button" id="backToList">Back</button></div>
+      </form>
+    </section>
+
+    <section>
+      <h2>Settings</h2>
+      <div class="field">
+        <div class="between"><label for="brightness">Brightness</label><span id="brightnessText" class="soft"></span></div>
+        <input type="range" id="brightness" min="0" max="100" step="1">
+      </div>
+      <div class="field">
+        <label for="tz">Time zone</label>
+        <select id="tz"></select>
+        <button id="useMyTz" style="margin-top:.6rem" hidden></button>
+      </div>
+      <form class="field" id="nameForm">
+        <label for="name">Name of this M1</label>
+        <div class="row"><input type="text" id="name" maxlength="19" required><button>Save</button></div>
+      </form>
+      <p id="settingsResult" role="status" class="soft"></p>
+    </section>
+
+    <section>
+      <h2>This M1</h2>
+      <p class="soft" id="about"></p>
+      <div class="row"><button id="restart">Restart</button><button id="forget">Unpair all browsers</button></div>
+    </section>
+  </div>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const KEY = "pixlpalToken";
+let token = "none";
+try { token = localStorage.getItem(KEY) || "none"; } catch (e) {}
+let state = null, zones = null, onHotspot = false, joining = false, tzSent = false;
+
+class ApiError extends Error { constructor(status, message) { super(message); this.status = status; } }
+
+async function api(path, body) {
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 8000);
+  try {
+    const answer = await fetch(path, {
+      method: body ? "POST" : "GET",
+      headers: { "X-Pixlpal-Token": token, ...(body && { "Content-Type": "application/json" }) },
+      body: body && JSON.stringify(body), signal: stop.signal, cache: "no-store"
+    });
+    const data = await answer.json();
+    if (!answer.ok) throw new ApiError(answer.status, data.error || "The M1 could not do that.");
+    $("lost").hidden = true;
+    return data;
+  } finally { clearTimeout(timer); }
+}
+
+const explain = error => error instanceof ApiError ? error.message : "The M1 did not answer. Try again.";
+
+// ---- Start and pairing
+async function start() {
+  try {
+    const hello = await api("/api/hello");
+    onHotspot = hello.hotspot;
+    $("pairView").hidden = hello.allowed;
+    $("app").hidden = !hello.allowed;
+    if (!hello.allowed) return;
+    await refresh();
+    loadZones();
+    if (onHotspot && !state.wifi.connected && state.wifi.join !== "connecting") openWifi();
+    poll();
+  } catch (error) {
+    $("lost").hidden = false;
+    setTimeout(start, 3000);
+  }
+}
+
+async function showPin() {
+  $("pairError").textContent = "";
+  try {
+    await api("/api/pair/start", {});
+    $("pairAsk").hidden = true;
+    $("pairForm").hidden = false;
+    $("pin").value = "";
+    $("pin").focus();
+  } catch (error) { $("pairError").textContent = explain(error); }
+}
+$("showPin").onclick = showPin;
+
+$("pairForm").onsubmit = async event => {
+  event.preventDefault();
+  $("pairError").textContent = "";
+  try {
+    token = (await api("/api/pair", { pin: $("pin").value.trim() })).token;
+    try { localStorage.setItem(KEY, token); } catch (e) {}
+    start();
+  } catch (error) {
+    $("pairError").textContent = explain(error);
+    if (error.status === 410) { $("pairAsk").hidden = false; $("pairForm").hidden = true; }
+  }
+};
+
+// ---- Keeping the page up to date
+let polling = false;
+async function poll() {
+  if (polling) return;
+  polling = true;
+  while (true) {
+    await new Promise(done => setTimeout(done, 1500));
+    if (document.hidden) continue;
+    try { await refresh(); }
+    catch (error) {
+      if (error.status === 401) { polling = false; token = "none"; $("pairAsk").hidden = false; $("pairForm").hidden = true; start(); return; }
+      $("lost").hidden = joining;
+    }
+  }
+}
+
+const toPercent = value => Math.round((value - 5) / 2.5), fromPercent = percent => Math.round(5 + percent * 2.5);
+let brightnessBusyUntil = 0;
+
+async function refresh() {
+  state = await api("/api/state");
+  const wifi = state.wifi;
+  $("title").textContent = document.title = state.name;
+  $("status").textContent = wifi.connected ? "Online" : "Not online";
+  $("wifiNow").textContent = wifi.connected ? `Connected to ${wifi.ssid} (${wifi.ip})` : "Not connected to a network.";
+  if (Date.now() > brightnessBusyUntil) { $("brightness").value = toPercent(state.brightness); showBrightness(); }
+  if (document.activeElement !== $("name") && !nameEdited) $("name").value = state.name;
+  const hours = Math.floor(state.uptime / 3600), minutes = Math.floor(state.uptime / 60) % 60;
+  $("about").textContent = `Firmware ${state.version}. Running for ${hours} h ${minutes} min. Free memory ${Math.round(state.freeRam / 1024)} KB (lowest ${Math.round(state.minFreeRam / 1024)} KB).`;
+  showJoin();
+  showZone();
+}
+
+// ---- Wi-Fi
+function openWifi() {
+  $("changeWifi").hidden = true;
+  $("wifiForm").hidden = true;
+  $("wifiPick").hidden = false;
+  scan(false);
+}
+$("changeWifi").onclick = openWifi;
+
+function closeWifi() {
+  $("changeWifi").hidden = false;
+  $("wifiForm").hidden = $("wifiPick").hidden = true;
+}
+
+function listMessage(text) {
+  const item = document.createElement("li");
+  item.className = "soft"; item.style.padding = ".7rem 1rem"; item.textContent = text;
+  $("networks").replaceChildren(item);
+}
+
+let scanning = false;
+async function scan(again) {
+  if (scanning) return;
+  scanning = true;
+  $("rescan").disabled = true;
+  listMessage("Searching for networks…");
+  let networks = [];
+  try {
+    let found = await api("/api/wifi/scan" + (again ? "?new=1" : ""));
+    for (let tries = 0; found.scanning && tries < 15; tries++) {
+      await new Promise(done => setTimeout(done, 1200));
+      found = await api("/api/wifi/scan").catch(() => ({ scanning: true, networks: [] }));
+    }
+    networks = found.networks;
+  } catch (error) {}
+  scanning = false;
+  $("rescan").disabled = false;
+  if (!networks.length) return listMessage("No networks found. Search again, or type the name.");
+  $("networks").replaceChildren(...networks.map(network => {
+    const item = document.createElement("li"), button = document.createElement("button");
+    const name = document.createElement("span"), info = document.createElement("span");
+    name.textContent = network.ssid;
+    info.className = "soft";
+    info.textContent = (network.rssi > -60 ? "Strong" : network.rssi > -75 ? "Fair" : "Weak") + (network.open ? ", open" : "");
+    button.append(name, info);
+    button.onclick = () => openForm(network.ssid);
+    item.append(button);
+    return item;
+  }));
+}
+$("rescan").onclick = () => scan(true);
+
+function openForm(ssid) {
+  $("wifiPick").hidden = true;
+  $("wifiForm").hidden = false;
+  $("ssid").value = ssid;
+  $("pass").value = "";
+  $(ssid ? "pass" : "ssid").focus();
+}
+$("otherNetwork").onclick = () => openForm("");
+$("backToList").onclick = openWifi;
+$("showPass").onchange = event => { $("pass").type = event.target.checked ? "text" : "password"; };
+
+function wifiMessage(text, kind) {
+  $("wifiResult").hidden = !text;
+  $("wifiResult").className = kind || "";
+  $("wifiResult").textContent = text;
+}
+
+$("wifiForm").onsubmit = async event => {
+  event.preventDefault();
+  $("join").disabled = true;
+  try {
+    if (onHotspot && !state.tzName && !tzSent) await sendMyZone().catch(() => {});
+    await api("/api/wifi", { ssid: $("ssid").value, pass: $("pass").value });
+    joining = true;
+    wifiMessage(onHotspot ? "Connecting… Your phone may leave the PIXLPAL hotspot for a moment. The panel shows the result too."
+                          : "Connecting… If this page stops responding, join the new network and open it again.");
+  } catch (error) { wifiMessage(explain(error), "bad"); }
+  $("join").disabled = false;
+};
+
+function showJoin() {
+  if (state.wifi.join === "connecting") { joining = true; return; }
+  if (!joining) return;
+  joining = false;
+  const failed = {
+    badPassword: "The network refused the password. Check it and try again.",
+    notFound: "That network was not found. Check the name, and that it uses 2.4 GHz.",
+    failed: "The M1 could not connect. Try again, or move it closer to the router."
+  }[state.wifi.join];
+  if (failed) return wifiMessage(failed, "bad");
+  closeWifi();
+  wifiMessage(onHotspot ? `Connected. Now join your phone to ${state.wifi.ssid} and open http://pixlpal.local or http://${state.wifi.ip}` : "Connected.", "good");
+}
+
+// ---- Settings
+let resultTimer;
+function settingsMessage(text, bad) {
+  $("settingsResult").textContent = text;
+  $("settingsResult").className = bad ? "bad" : "soft";
+  clearTimeout(resultTimer);
+  if (!bad) resultTimer = setTimeout(() => { $("settingsResult").textContent = ""; }, 3000);
+}
+async function save(values) {
+  try { await api("/api/settings", values); settingsMessage("Saved."); return true; }
+  catch (error) { settingsMessage(explain(error), true); return false; }
+}
+
+const showBrightness = () => { $("brightnessText").textContent = $("brightness").value + "%"; };
+let sending = false, waiting = null;
+async function sendBrightness(value) {
+  waiting = value;
+  if (sending) return;              // Only the newest value matters while one is on its way
+  sending = true;
+  while (waiting !== null) {
+    const next = waiting;
+    waiting = null;
+    try { await api("/api/settings", { brightness: next }); } catch (error) { settingsMessage(explain(error), true); }
+  }
+  sending = false;
+}
+$("brightness").oninput = event => {
+  brightnessBusyUntil = Date.now() + 2500;
+  showBrightness();
+  sendBrightness(fromPercent(+event.target.value));
+};
+
+let nameEdited = false;
+$("name").oninput = () => { nameEdited = true; };
+$("nameForm").onsubmit = async event => {
+  event.preventDefault();
+  if (await save({ name: $("name").value.trim() })) nameEdited = false;
+};
+
+let myZone = "";
+try { myZone = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) {}
+
+async function loadZones() {
+  if (zones) return zones;
+  const loaded = await (await fetch("/timezones.json")).json();
+  if (zones) return zones;
+  zones = loaded;
+  $("tz").replaceChildren(...Object.keys(zones).map(name => new Option(name.replace(/_/g, " "), name)));
+  if (zones[myZone]) $("useMyTz").textContent = `Use this device's time zone (${myZone.replace(/_/g, " ")})`;
+  showZone();
+  return zones;
+}
+async function sendMyZone() {
+  const all = await loadZones();
+  if (!all[myZone]) return;
+  await api("/api/settings", { tz: all[myZone], tzName: myZone });
+  tzSent = true;
+}
+function showZone() {
+  if (!zones || !state) return;
+  $("useMyTz").hidden = !zones[myZone] || state.tzName === myZone;
+  if (document.activeElement === $("tz")) return;
+  if (state.tzName && zones[state.tzName]) {
+    $("tz").value = state.tzName;
+    if ($("tz").options[0].value === "") $("tz").remove(0);
+  } else {
+    if ($("tz").options[0].value !== "") $("tz").add(new Option(`Not chosen yet (using ${state.tz})`, ""), 0);
+    $("tz").value = "";
+  }
+}
+$("tz").onchange = async event => {
+  const name = event.target.value;
+  if (name && await save({ tz: zones[name], tzName: name })) state.tzName = name;
+};
+$("useMyTz").onclick = async () => {
+  if (await save({ tz: zones[myZone], tzName: myZone })) { state.tzName = myZone; showZone(); }
+};
+
+$("restart").onclick = async () => {
+  if (!confirm("Restart the M1?")) return;
+  try { await api("/api/restart", {}); } catch (error) {}
+  $("lost").hidden = false;
+};
+$("forget").onclick = async () => {
+  if (!confirm("Unpair every browser, including this one?")) return;
+  try { await api("/api/forget", {}); } catch (error) { settingsMessage(explain(error), true); }
+};
+
+start();
+</script>
+</body>
+</html>

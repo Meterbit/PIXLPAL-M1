@@ -2,6 +2,7 @@
 #include "mtb_system.h"
 #include "mtb_engine.h"
 #include "mtb_wifi.h"
+#include "mtb_web.h"
 #include "mtb_littleFs.h"
 #include "esp_heap_caps.h"
 #include <HardwareSerial.h>
@@ -24,6 +25,7 @@ extern "C" void app_main(){
     mtb_RotaryEncoder_Init();
     mtb_System_Init();
     mtb_Wifi_Init();
+    mtb_Web_Init();
 
     // Cycling through a number of user selected apps, or Launch the Last Executed App or Launch a particular App after boot-up
     if (cycling_Apps.appsCycleActive == true) mtb_Launch_This_Service(mtb_App_Cycling_Sv);
@@ -31,22 +33,10 @@ extern "C" void app_main(){
 
     //mtb_Launch_This_App(example_Nvs_Storage_App);
 
-    // Declare Variable for monitoring Free/Available internal SRAM
-    size_t free_sram = 0;
-
-    // While Loop prints available Internal SRAM every 2 seconds
+    // Keep Wi-Fi connected and run the web page's slower jobs
     while (1){
-        
-    // Get the total free size of internal SRAM
-    free_sram = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-    
-    // Print the free SRAM size to the console.
-    // Serial.print("Free Internal SRAM: ");
-    // Serial.print(free_sram);
-    // Serial.println(" bytes");
-
-    // delay 30 seconds
-    delay(30000);
+        mtb_Wifi_Loop();
+        mtb_Web_Loop();
+        delay(100);
     }
 }
-
