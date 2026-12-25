@@ -57,7 +57,6 @@ extern QueueHandle_t clock_Update_Q;           /**< Queue used to push time-disp
 extern TaskHandle_t appLauncher_Task_H;        /**< Handle of the app-launcher task (owned by Mtb_App_Launcher_Sv). */
 extern QueueHandle_t appLauncherQueue;         /**< Queue on which Mtb_Applications pointers are posted to trigger launch. */
 extern QueueHandle_t nvsAccessQueue;           /**< Queue on which NvsAccessParams_t structs are posted for serialised NVS access. */
-extern SemaphoreHandle_t nvsAccessComplete_Sem;/**< Binary semaphore given by nvsAccessTask when an NVS read/write completes. */
 
 /**
  * @brief High-level action requested when a new app is launched or identified.
@@ -115,6 +114,7 @@ struct NvsAccessParams_t {
     const char *key;           /**< NVS namespace key string. */
     void       *struct_ptr;    /**< Pointer to the struct to read into or write from. */
     size_t      struct_size;   /**< Size of the struct in bytes. */
+    SemaphoreHandle_t done;    /**< Given by nvsAccessTask when this request is complete. */
 };
 
 extern Mtb_User_AppID_t     lastSavedApp;   /**< App ID loaded from NVS on boot; restores the last active app after a power cycle. */

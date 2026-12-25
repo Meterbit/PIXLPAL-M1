@@ -7,6 +7,7 @@
 #include "IPAddress.h"
 #include "esp_netif.h"
 #include "lwip/dns.h"
+#include "lwip/tcpip.h"
 #include "esp_mac.h"
 #include "netdb.h"
 
@@ -79,7 +80,15 @@ int NetworkManager::hostByName(const char *aHostname, IPAddress &aResult) {
   if (hasGlobalV6 != hasGlobalV6Now || hasGlobalV4 != hasGlobalV4Now) {
     hasGlobalV6 = hasGlobalV6Now;
     hasGlobalV4 = hasGlobalV4Now;
+    // PIXLPAL change: this runs in the caller's task, so lwIP must be locked. Clearing the cache ends any
+    // lookup still in progress (SNTP's, for example), and that asserts and restarts the board without the lock.
+#if CONFIG_LWIP_TCPIP_CORE_LOCKING
+    LOCK_TCPIP_CORE();
+#endif
     dns_clear_cache();
+#if CONFIG_LWIP_TCPIP_CORE_LOCKING
+    UNLOCK_TCPIP_CORE();
+#endif
     log_d("Clearing DNS cache");
   }
 
