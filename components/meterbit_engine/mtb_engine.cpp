@@ -589,6 +589,13 @@ Mtb_Applications* mtb_Identify_App_By_ID(Mtb_User_AppID_t dAppID, Mtb_Action_On_
     return nullptr;
 }
 
+// All NVS requests share nvsAccessComplete_Sem, so only one may be in progress at a time.
+// Without this lock, a task could be told that its request is done when another task's was.
+static SemaphoreHandle_t nvsRequestLock() {
+    static SemaphoreHandle_t lock = xSemaphoreCreateMutex();
+    return lock;
+}
+
 esp_err_t mtb_Write_Nvs_Struct(const char* keyIdentifier, void* struct_pointer, size_t struct_sized) {
     NvsAccessParams_t dataWriteHolder{
         .read_OR_Write = NVS_MEM_WRITE,
@@ -596,9 +603,12 @@ esp_err_t mtb_Write_Nvs_Struct(const char* keyIdentifier, void* struct_pointer, 
         .struct_ptr = struct_pointer,
         .struct_size = struct_sized
     };
+    xSemaphoreTake(nvsRequestLock(), portMAX_DELAY);
     xQueueSend(nvsAccessQueue, &dataWriteHolder, pdMS_TO_TICKS(5000));
     mtb_Launch_This_Service(mtb_Read_Write_NVS_Sv);
-    xSemaphoreTake(nvsAccessComplete_Sem, portMAX_DELAY);
+    // The NVS task stops itself when idle. Start it again if it stopped just as this request arrived.
+    while(xSemaphoreTake(nvsAccessComplete_Sem, pdMS_TO_TICKS(1000)) != pdTRUE) mtb_Launch_This_Service(mtb_Read_Write_NVS_Sv);
+    xSemaphoreGive(nvsRequestLock());
     return 0;
 }
 
@@ -609,9 +619,12 @@ esp_err_t mtb_Read_Nvs_Struct(const char* keyIdentifier, void* struct_pointer, s
         .struct_ptr = struct_pointer,
         .struct_size = struct_sized
     };
+    xSemaphoreTake(nvsRequestLock(), portMAX_DELAY);
     xQueueSend(nvsAccessQueue, &dataReadHolder, pdMS_TO_TICKS(5000));
     mtb_Launch_This_Service(mtb_Read_Write_NVS_Sv);
-    xSemaphoreTake(nvsAccessComplete_Sem, portMAX_DELAY);
+    // The NVS task stops itself when idle. Start it again if it stopped just as this request arrived.
+    while(xSemaphoreTake(nvsAccessComplete_Sem, pdMS_TO_TICKS(1000)) != pdTRUE) mtb_Launch_This_Service(mtb_Read_Write_NVS_Sv);
+    xSemaphoreGive(nvsRequestLock());
     return 0;
 }
 
