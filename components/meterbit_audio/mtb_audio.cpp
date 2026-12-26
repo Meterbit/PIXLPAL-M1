@@ -212,7 +212,7 @@ void audio_In_Processing_Task(void *d_Service){
   init_Audio_In_Processing();
 
     // Array to store Original audio I2S input stream (reading in chunks, e.g. 1024 values) 
-    int16_t audio_buffer[1024];   // 1024 values [2048 bytes] <- for the original I2S signed 16bit stream 
+    EXT_RAM_BSS_ATTR static int16_t audio_buffer[1024];   // Too large for this task's stack. 1024 values [2048 bytes] <- for the original I2S signed 16bit stream 
     // now reading the I2S input stream (with NEW <I2S_std.h>)
     size_t bytes_read = 0;
 //######################################################################################################################

@@ -29,7 +29,10 @@ extern "C" void app_main(){
 
     // Cycling through a number of user selected apps, or Launch the Last Executed App or Launch a particular App after boot-up
     if (cycling_Apps.appsCycleActive == true) mtb_Launch_This_Service(mtb_App_Cycling_Sv);
-    else mtb_Identify_App_By_ID(lastSavedApp, LAUNCH_PXP_APP);
+    else {
+        if(!mtb_Find_App(lastSavedApp)) lastSavedApp = mtb_App_Registry_Head->appID;    // The app is not in this firmware any more
+        mtb_Identify_App_By_ID(lastSavedApp, LAUNCH_PXP_APP);
+    }
 
     //mtb_Launch_This_App(example_Nvs_Storage_App);
 

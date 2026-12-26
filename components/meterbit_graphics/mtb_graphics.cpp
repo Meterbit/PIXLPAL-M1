@@ -1746,12 +1746,17 @@ uint16_t mtb_Panel_Color565(uint8_t r, uint8_t g, uint8_t b, uint16_t *color){
 	return packedColor;
 }
 
+String mtb_Panel_Color565_To_Text(uint16_t color){
+  uint8_t r = color >> 11, g = (color >> 5) & 0x3F, b = color & 0x1F;
+  char text[11];
+  snprintf(text, sizeof(text), "0xFF%02X%02X%02X", (r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2));
+  return text;
+}
+
 uint16_t mtb_Panel_Color32bit_To_Color565(const char* dartColor, uint16_t *color565){
-	dartColor += 4; // skip "0xFF"
-	uint8_t r = ((uint8_t)((strtol(dartColor,NULL,16) >> 16)));
-	uint8_t g = ((uint8_t)((strtol(dartColor,NULL,16) >> 8)));
-	uint8_t b = ((uint8_t)((strtol(dartColor,NULL,16) >> 0)));
-	return mtb_Panel_Color565(r, g, b, color565);
+	size_t length = dartColor ? strlen(dartColor) : 0;
+	long rgb = length >= 6 ? strtol(dartColor + length - 6, NULL, 16) : 0;	// The last 6 digits are the color. Bad text gives black.
+	return mtb_Panel_Color565((uint8_t)(rgb >> 16), (uint8_t)(rgb >> 8), (uint8_t)rgb, color565);
 }
 
 void mtb_Panel_Draw_PixelRGB888(int16_t x, int16_t y, uint8_t r, uint8_t g, uint8_t b){

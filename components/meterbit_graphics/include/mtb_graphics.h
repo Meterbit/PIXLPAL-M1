@@ -334,6 +334,12 @@ extern uint16_t mtb_Panel_Color565(uint8_t r, uint8_t g, uint8_t b, uint16_t *co
 extern uint16_t mtb_Panel_Color32bit_To_Color565(const char* dartColor, uint16_t *color565 = nullptr);
 
 /**
+ * @brief Convert an RGB565 colour to text such as "0xFFRRGGBB", as used by the controls on the web page.
+ * @param color  RGB565 value.
+ */
+extern String mtb_Panel_Color565_To_Text(uint16_t color);
+
+/**
  * @brief Blit a packed 24-bit RGB888 frame buffer sub-region to the panel.
  * @param x      Top-left X coordinate.
  * @param y      Top-left Y coordinate.

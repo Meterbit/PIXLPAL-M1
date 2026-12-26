@@ -24,6 +24,8 @@ static const uint32_t OFFLINE_SCREEN_MS   = 30000;   // How long the hotspot det
 static const uint32_t OFFLINE_NOTICE_MS   = 60000;   // Then a scrolling reminder this often
 
 static std::atomic<Screen_t> screenWanted{SCREEN_NONE};
+static uint32_t joinedAt = 0;                        // When the "connected" screen began, or 0
+static bool offlineScreenDone = false;               // The hotspot details were shown for long enough
 
 static void webScreen_App_Task(void* dApplication);
 EXT_RAM_BSS_ATTR static TaskHandle_t webScreen_Task_H;
@@ -36,13 +38,6 @@ static void drawQr(esp_qrcode_handle_t qr) {
     for(int y = 0; y < size * scale; y++)
         for(int x = 0; x < size * scale; x++)
             if(esp_qrcode_get_module(qr, x / scale, y / scale)) mtb_Panel_Draw_PixelRGB565(margin + x, margin + y, BLACK);
-}
-
-// The panel fonts only have plain ASCII characters
-static String forPanel(const char* text, size_t maxLength) {
-    String out;
-    for(; *text && out.length() < maxLength; text++) out += (*text >= 32 && *text < 127) ? *text : '?';
-    return out;
 }
 
 static void writeAt(uint16_t x, uint16_t y, const String& text, uint16_t color) {
@@ -121,7 +116,7 @@ static void webScreen_App_Task(void* dApplication) {
 //****************************************************************************************
 static Screen_t chooseScreen() {
     static Mtb_Wifi_Join_t lastJoin = WIFI_JOIN_NONE;
-    static uint32_t joinedAt = 0, hotspotSince = 0;
+    static uint32_t hotspotSince = 0;
     uint32_t now = millis();
 
     Mtb_Wifi_Join_t join = mtb_Wifi_Join_Status();
@@ -138,10 +133,12 @@ static Screen_t chooseScreen() {
 
     if(!mtb_Wifi_Hotspot_Active() || Mtb_Applications::pxpWifiConnectStatus){
         hotspotSince = 0;
+        offlineScreenDone = false;
         return SCREEN_NONE;
     }
     if(hotspotSince == 0) hotspotSince = now;
-    if(!mtb_Wifi_Has_Saved_Network() || now - hotspotSince < OFFLINE_SCREEN_MS) return SCREEN_SETUP;
+    if(now - hotspotSince > OFFLINE_SCREEN_MS) offlineScreenDone = true;
+    if(!mtb_Wifi_Has_Saved_Network() || !offlineScreenDone) return SCREEN_SETUP;
     return SCREEN_NONE;
 }
 
@@ -150,7 +147,7 @@ static void showScreenApp(bool& resumeCycling, Mtb_Applications*& interrupted) {
     resumeCycling = *(mtb_App_Cycling_Sv->serviceT_Handle_ptr) != NULL;
     if(resumeCycling){
         mtb_Kill_This_Service(mtb_App_Cycling_Sv);
-        while(*(mtb_App_Cycling_Sv->serviceT_Handle_ptr) != NULL) delay(20);
+        for(int i = 0; i < 750 && *(mtb_App_Cycling_Sv->serviceT_Handle_ptr) != NULL; i++) delay(20);   // 15 s at most
     }
     if(!webScreen_App) webScreen_App = new Mtb_Applications_FullScreen(webScreen_App_Task, &webScreen_Task_H, "Web Screen", {12, 4}, 4096);
     mtb_Launch_This_App(webScreen_App);
@@ -161,6 +158,15 @@ static void hideScreenApp(bool resumeCycling, Mtb_Applications* interrupted) {
         mtb_Kill_This_App(webScreen_App);
         mtb_Launch_This_Service(mtb_App_Cycling_Sv);
     } else mtb_Launch_This_App(interrupted);
+}
+
+bool mtb_Web_Screen_Visible(void) {
+    return screenWanted != SCREEN_NONE || (webScreen_App && Mtb_Applications::currentRunningApp == webScreen_App && webScreen_Task_H != NULL);
+}
+
+void mtb_Web_Screen_Dismiss(void) {
+    joinedAt = 0;
+    offlineScreenDone = true;
 }
 
 void mtb_Web_Screen_Loop(void) {
