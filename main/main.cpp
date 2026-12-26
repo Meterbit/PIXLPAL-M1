@@ -14,8 +14,6 @@
 
 using namespace std;
 
-extern Mtb_Applications_StatusBar *example_Nvs_Storage_App;
-
 static const char TAG[] = "PXP-MAIN";
 
 extern "C" void app_main(){
@@ -33,8 +31,6 @@ extern "C" void app_main(){
         if(!mtb_Find_App(lastSavedApp)) lastSavedApp = mtb_App_Registry_Head->appID;    // The app is not in this firmware any more
         mtb_Identify_App_By_ID(lastSavedApp, LAUNCH_PXP_APP);
     }
-
-    //mtb_Launch_This_App(example_Nvs_Storage_App);
 
     // Keep Wi-Fi connected and run the web page's slower jobs
     while (1){

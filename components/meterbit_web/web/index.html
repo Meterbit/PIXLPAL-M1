@@ -319,6 +319,11 @@ async function loadApps() {
   $("appsError").hidden = true;
   try { apps = (await api("/api/apps")).apps.sort((a, b) => a.name.localeCompare(b.name)); }
   catch (error) { $("appsError").textContent = explain(error); $("appsError").hidden = false; return; }
+  const twins = apps.filter(app => apps.some(other => other !== app && other.id === app.id));
+  if (twins.length) {                          // Only one of them can be started, so tell their author
+    $("appsError").textContent = `These apps have the same ID (${twins[0].id}): ${twins.filter(app => app.id === twins[0].id).map(app => app.name).join(", ")}. Give each app its own ID in its code.`;
+    $("appsError").hidden = false;
+  }
   $("apps").replaceChildren(...apps.map(app => {
     const button = make("button", { onclick: () => { location.hash = "app/" + app.id; } }, make("span", {}, app.name), make("span", { className: "soft" }));
     app.badge = button.lastChild;

@@ -1,44 +1,47 @@
+/**
+ * @file exampleDrawShapesApp.cpp
+ * @brief Pixels, lines and shapes, and a ball that moves. mtb_graphics.h lists all drawing functions.
+ */
 #include <Arduino.h>
 #include "mtb_engine.h"
 #include "mtb_graphics.h"
+#include "mtb_app_tools.h"
 
-EXT_RAM_BSS_ATTR TaskHandle_t exampleDrawShapeApp_Task_H = NULL;
-void exampleDrawShapeApp_Task(void *dApplication);
-
-EXT_RAM_BSS_ATTR Mtb_Applications_FullScreen *exampleDrawShapes_App = new Mtb_Applications_FullScreen(exampleDrawShapeApp_Task, &exampleDrawShapeApp_Task_H, "exampleDrawShapeApp");
-
-void exampleDrawShapeApp_Task(void* dApplication){
-// ****** Initialize the App Parameters
-  Mtb_Applications *THIS_APP = (Mtb_Applications *)dApplication;
-  THIS_APP->mtb_App_Init();
-// End of App parameter initialization
-
-// Clear the screen before drawing shapes
-mtb_Panel_Clear_Screen();
-
-mtb_Panel_Draw_PixelRGB565(21, 36, WHITE); // Draw a single pixel
-// Draw some shapes
-// mtb_Panel_Draw_Rect(10, 10, 50, 10, WHITE);
-mtb_Panel_Draw_Circle(21, 36, 19, GREEN_PANTONE);
-// Draw a filled triangle
-mtb_Panel_Fill_Triangle(64, 16, 34, 56, 94, 56, CYAN_PROCESS);
-
-// mtb_Panel_Draw_VLine(120, 10, 60, WHITE); // Draw a vertical line
-// mtb_Panel_Draw_HLine(10, 120, 50, WHITE); // Draw a horizontal line
-// // // Draw a rounded rectangle
-mtb_Panel_Draw_Round_Rect(94, 16, 30, 40, 5, PINK);
-// // // Draw a filled rounded rectangle
-// mtb_Panel_Fill_Round_Rect(97, 19, 24, 34, 5, ORANGE_PANTONE);
-// Fill the screen with a fixed color color
-// mtb_Panel_Fill_Screen(GREEN_LIZARD); 
-
-
-while (THIS_APP_IS_ACTIVE == pdTRUE) {
-ESP_LOGI("ExampleDrawShapesApp", "Shapes drawn on the display.");
-
-delay(1000);
+static const char* manifest = R"json(
+{
+  "name": "Example: Shapes",
+  "about": "Lines, circles, triangles and a moving ball.",
+  "author": "Meterbit",
+  "version": "1.0"
 }
+)json";
 
-// Clean up the application before exiting
-  mtb_Delete_This_App(THIS_APP);
+static void drawShapes_Task(void* dApplication);
+MTB_DEFINE_APP(drawShapes_App, Mtb_Applications_FullScreen, drawShapes_Task, 11, 3, 4096, manifest, nullptr, nullptr)
+
+static void drawShapes_Task(void* dApplication) {
+    Mtb_Applications* THIS_APP = (Mtb_Applications*)dApplication;
+    THIS_APP->mtb_App_Set_EC11_Cb_Fns();                        // Turning the knob changes the brightness
+    THIS_APP->mtb_App_Init();
+
+    // x goes from 0 (left) to 127, y from 0 (top) to 63
+    mtb_Panel_Draw_Rect(0, 0, 127, 63, WHITE);                  // Left, top, right, bottom
+    mtb_Panel_Draw_Circle(20, 18, 12, GREEN);                   // Middle x and y, radius
+    mtb_Panel_Fill_Circle(20, 18, 6, ORANGE);
+    mtb_Panel_Fill_Triangle(64, 6, 48, 30, 80, 30, CYAN);       // Its three corners
+    mtb_Panel_Draw_Round_Rect(94, 6, 24, 24, 5, PINK);          // Left, top, width, height, corner radius
+    mtb_Panel_Draw_Line(4, 36, 123, 36, YELLOW);                // From x, y to x, y
+    for(int x = 6; x < 124; x += 4) mtb_Panel_Draw_PixelRGB565(x, 40, WHITE);
+
+    // To move something, paint over it in black and draw it again at its new place
+    int x = 8, step = 1;
+    while(THIS_APP_IS_ACTIVE == pdTRUE){
+        mtb_Panel_Fill_Circle(x, 52, 5, RED);
+        delay(30);
+        mtb_Panel_Fill_Circle(x, 52, 5, BLACK);
+        x += step;
+        if(x <= 8 || x >= 119) step = -step;
+    }
+
+    mtb_Delete_This_App(THIS_APP);
 }

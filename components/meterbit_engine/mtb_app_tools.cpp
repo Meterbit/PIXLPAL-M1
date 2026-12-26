@@ -60,14 +60,16 @@ int mtb_Get_Json(const char* url, JsonDocument& doc, const char* header, const c
     http.setTimeout(8000);
     if(!http.begin(url)) return -1;
     if(header) http.addHeader(header, value);
-    int status = http.GET();
-    if(status < 0) status = http.GET();                         // The connection may have dropped for a moment
-    if(status == 200){
+    int status = -1;
+    for(int attempt = 0; attempt < 2 && status == -1; attempt++){   // Once more if the connection drops, also halfway through
+        status = max(http.GET(), -1);
+        if(status != 200) continue;
         Mtb_Psram_Text answer;
-        if(http.writeToStream(&answer) < 0) status = -2;
+        if(http.writeToStream(&answer) < 0) status = -1;
         else if(filter ? deserializeJson(doc, answer.text, answer.length, DeserializationOption::Filter(*filter))
                        : deserializeJson(doc, answer.text, answer.length)) status = -2;
     }
+    if(status < 0) ESP_LOGW("App Tools", "%s: %.*s", status == -1 ? "No connection" : "Not a JSON answer", (int)strcspn(url, "?"), url);    // Without what follows "?", which can hold a key
     http.end();
     return status;
 }

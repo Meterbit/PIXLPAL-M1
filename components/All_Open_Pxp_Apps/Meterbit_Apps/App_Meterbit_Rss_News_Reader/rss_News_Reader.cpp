@@ -85,7 +85,7 @@ static bool fetchFeed(const char* url, std::vector<String>& headlines) {
     int size = http.getSize();
     bool read = status == 200 && size <= MAX_FEED_BYTES && http.writeToStream(&xml) > 0;
     http.end();
-    if(!read) ESP_LOGW("RSS News", "Feed not read: status %d, size %d, received %u: %s", status, size, (unsigned)xml.length, url);
+    if(!read) ESP_LOGW("RSS News", "Feed not read: status %d, size %d, received %u: %.*s", status, size, (unsigned)xml.length, (int)strcspn(url, "?"), url);
 
     tinyxml2::XMLDocument doc;
     if(!read || doc.Parse(xml.text, xml.length) != tinyxml2::XML_SUCCESS) return false;

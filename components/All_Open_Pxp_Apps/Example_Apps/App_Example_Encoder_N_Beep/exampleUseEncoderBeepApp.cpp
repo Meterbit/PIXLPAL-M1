@@ -1,88 +1,56 @@
+/**
+ * @file exampleUseEncoderBeepApp.cpp
+ * @brief The knob, its button, the buzzer and the status light.
+ */
 #include <Arduino.h>
 #include "mtb_engine.h"
 #include "mtb_buzzer.h"
+#include "mtb_app_tools.h"
 
-static const char TAG[] = "EX_ENCODER_BEEP_APP";
+static const char* manifest = R"json(
+{
+  "name": "Example: Knob and sound",
+  "about": "Turn the knob or press it, and watch the panel.",
+  "author": "Meterbit",
+  "version": "1.0"
+}
+)json";
 
-EXT_RAM_BSS_ATTR TaskHandle_t exampleEncoderBeepApp_Task_H = NULL;
-void exampleEncoderBeepApp_Task(void *dApplication);
+static void knob_Task(void* dApplication);
+MTB_DEFINE_APP(knob_App, Mtb_Applications_FullScreen, knob_Task, 11, 6, 4096, manifest, nullptr, nullptr)
 
-// button and encoder callback functions for the Rotary Encoder Control
-void exampleAppButtonFn(button_event_t button_Data);
-void exampleAppEncoderFn(rotary_encoder_rotation_t direction);
+static int number = 0;
+static const char* lastPress = "TURN OR PRESS";
 
-EXT_RAM_BSS_ATTR Mtb_Applications_FullScreen *exampleEncoderBeep_App = new Mtb_Applications_FullScreen(exampleEncoderBeepApp_Task, &exampleEncoderBeepApp_Task_H, "exampleEncoderBeepApp");
-
-void exampleEncoderBeepApp_Task(void* dApplication){
-// ****** Initialize the App Parameters
-  Mtb_Applications *THIS_APP = (Mtb_Applications *)dApplication;
-  THIS_APP->mtb_App_Set_EC11_Cb_Fns(exampleAppButtonFn, exampleAppEncoderFn);
-  THIS_APP->mtb_App_Init();
-// End of App parameter initialization
-
-// Declare Fixed and Scroll Text Variables
-Mtb_FixedText_t exampleFixedText(2,30, Terminal6x8, GREEN);
-
-// Write Fixed Text to display
-exampleFixedText.mtb_Write_String("Encoder & Buzzer App");
-
-mtb_Do_Beep(BEEP_0);
-
-while (THIS_APP_IS_ACTIVE == pdTRUE) {
-// Scroll the ScrollText Variable on display every 15 seconds
-ESP_LOGI(TAG, "Use the Rotary Encoder to Rotate or Press the Button");
-delay(15000);
+// These run outside the app's task: change something here, and draw it in the loop below
+static void onTurn(rotary_encoder_rotation_t direction) {
+    number += direction == ROT_CLOCKWISE ? 1 : -1;
+    mtb_Do_Beep(CLICK_BEEP);
+    mtb_Set_Status_RGB_LED(direction == ROT_CLOCKWISE ? GREEN : PURPLE);
+    knob_App->elementRefresh = true;
 }
 
-// Clean up the application before exiting
-  mtb_Delete_This_App(THIS_APP);
+static void onButton(button_event_t button) {
+    if(button.type == BUTTON_PRESSED_LONG){
+        lastPress = "LONG PRESS";
+        mtb_Do_Beep(BEEP_1);
+    } else if(button.type == BUTTON_CLICKED){                   // Comes shortly after the last click
+        lastPress = button.count == 1 ? "ONE CLICK" : button.count == 2 ? "TWO CLICKS" : "MANY CLICKS";
+        mtb_Do_Beep(button.count == 1 ? BEEP_0 : button.count == 2 ? BEEP_2 : BEEP_3);
+    } else return;                                              // BUTTON_PRESSED and BUTTON_RELEASED also arrive here
+    knob_App->elementRefresh = true;
 }
 
-// ROTARY ENCODER CALLBACK FUNCTION
-void exampleAppEncoderFn(rotary_encoder_rotation_t direction){
-    if (direction == ROT_CLOCKWISE){
-    mtb_Do_Beep(CLICK_BEEP);
-    mtb_Set_Status_RGB_LED(PURPLE);
-    printf("Clockwise\n");
-    } else if(direction == ROT_COUNTERCLOCKWISE){
-    mtb_Do_Beep(CLICK_BEEP);
-    mtb_Set_Status_RGB_LED(GREEN);
-    printf("Counter Clockwise\n");
+static void knob_Task(void* dApplication) {
+    Mtb_Applications* THIS_APP = (Mtb_Applications*)dApplication;
+    THIS_APP->mtb_App_Set_EC11_Cb_Fns(onButton, onTurn);
+    THIS_APP->mtb_App_Init();
+
+    while(THIS_APP_IS_ACTIVE == pdTRUE){
+        THIS_APP->elementRefresh = false;
+        mtb_App_Show_Message(THIS_APP, lastPress, String(number).c_str());
+        mtb_App_Wait(THIS_APP, MTB_WAIT_FOR_CHANGE);
     }
+
+    mtb_Delete_This_App(THIS_APP);
 }
-
-// BUTTON CALLBACK FUNCTION
-void exampleAppButtonFn(button_event_t button_Data){
-            switch (button_Data.type){
-            case BUTTON_RELEASED:
-            //mtb_Do_Beep(BEEP_0);
-            break;
-
-            case BUTTON_PRESSED:
-            mtb_Do_Beep(BEEP_0);
-            break;
-
-            case BUTTON_PRESSED_LONG:
-            mtb_Do_Beep(BEEP_1);
-            break;
-
-            case BUTTON_CLICKED:
-            //ESP_LOGI(TAG, "Button Clicked: %d Times\n",button_Data.count);
-            switch (button_Data.count){
-            case 1:
-                break;
-            case 2:
-            mtb_Do_Beep(BEEP_2);
-            break;
-            case 3:
-            mtb_Do_Beep(BEEP_3);
-                break;
-            default:
-                break;
-            }
-                break;
-            default:
-            break;
-			}
-}
-
