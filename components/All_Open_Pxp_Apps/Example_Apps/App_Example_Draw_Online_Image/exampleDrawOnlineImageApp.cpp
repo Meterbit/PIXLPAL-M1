@@ -1,51 +1,48 @@
-
+/**
+ * @file exampleDrawOnlineImageApp.cpp
+ * @brief Pictures from the internet: one flag, then two at the same time.
+ *
+ * mtb_Draw_Online_Png() and mtb_Download_Multi_Png() do the same for PNG pictures.
+ */
 #include <Arduino.h>
 #include "mtb_engine.h"
 #include "mtb_graphics.h"
+#include "mtb_app_tools.h"
 
-static const char TAG[] = "DRAW ONLINE IMAGE EXAMPLE APP";
-
-EXT_RAM_BSS_ATTR TaskHandle_t exampleDrawOnlineImageApp_Task_H = NULL;
-void exampleDrawOnlineImageApp_Task(void *dApplication);
-
-EXT_RAM_BSS_ATTR Mtb_Applications_FullScreen *exampleDrawOnlineImages_App = new Mtb_Applications_FullScreen(exampleDrawOnlineImageApp_Task, &exampleDrawOnlineImageApp_Task_H, "exampleDrawOnlineImageApp");
-
-void exampleDrawOnlineImageApp_Task(void* dApplication){
-// ****** Initialize the App Parameters
-  Mtb_Applications *THIS_APP = (Mtb_Applications *)dApplication;
-  THIS_APP->mtb_App_Init();
-// End of App parameter initialization
-
-  while(Mtb_Applications::internetConnectStatus != pdTRUE){
-    ESP_LOGI(TAG, "Waiting for Internet Connection to draw online images...");
-    delay(1000);
-  } 
-
-  // To draw a single online image, create an Mtb_OnlineImage_t variable with the respective image link and drawing parameters, then call mtb_Draw_Online_Png() or mtb_Draw_Online_Svg() with the variable as the argument.
-    Mtb_OnlineImage_t worldCountryFlag{
-      "https://raw.githubusercontent.com/luukhopman/football-logos/master/logos/England%20-%20Premier%20League/Manchester%20City.png",
-      0,
-      0,
-      3
-    };
-
-  mtb_Draw_Online_Png(&worldCountryFlag);
-
-
-  // To draw multiple online images, create an array of Mtb_OnlineImage_t with the respective image links and drawing parameters, then call mtb_Download_Multi_Svg() and mtb_Draw_Multi_Svg() with the count of images in the array.
-  // Mtb_OnlineImage_t onlineSvgImages[2] = {
-  //   {"https://raw.githubusercontent.com/joielechong/iso-country-flags-svg-collection/master/svg/country-squared/aw.svg", 5, 10, 3},
-  //   {"https://raw.githubusercontent.com/joielechong/iso-country-flags-svg-collection/master/svg/country-squared/jp.svg", 70, 10, 3}
-  // };
-
-  // mtb_Download_Multi_Svg(onlineSvgImages, 2);
-  // mtb_Draw_Multi_Svg(2);
-
-while (THIS_APP_IS_ACTIVE == pdTRUE) {
-ESP_LOGI(TAG, "Local Online Images drawn on the display.\n");
-delay(5000);
+static const char* manifest = R"json(
+{
+  "name": "Example: Online pictures",
+  "about": "Downloads flags and shows them. Needs the internet.",
+  "author": "Meterbit",
+  "version": "1.0"
 }
+)json";
 
-// Clean up the application before exiting
-  mtb_Delete_This_App(THIS_APP);
+#define FLAGS "https://raw.githubusercontent.com/lipis/flag-icons/main/flags/4x3/"
+
+static void onlineImage_Task(void* dApplication);
+MTB_DEFINE_APP(onlineImage_App, Mtb_Applications_FullScreen, onlineImage_Task, 11, 5, 8192, manifest, nullptr, nullptr)
+
+static void onlineImage_Task(void* dApplication) {
+    Mtb_Applications* THIS_APP = (Mtb_Applications*)dApplication;
+    THIS_APP->mtb_App_Set_EC11_Cb_Fns();                        // Turning the knob changes the brightness
+    THIS_APP->mtb_App_Init();
+
+    // Address, left, top, scale. A larger scale makes the picture smaller.
+    const Mtb_OnlineImage_t one = {FLAGS "ng.svg", 16, 0, 1};
+    const Mtb_OnlineImage_t two[2] = {{FLAGS "gh.svg", 8, 12, 2}, {FLAGS "jp.svg", 72, 12, 2}};
+
+    while(THIS_APP_IS_ACTIVE == pdTRUE){
+        if(!mtb_App_Wait_For_Internet(THIS_APP)) continue;
+
+        // The function at the end runs when the picture has arrived, just before it is drawn
+        if(!mtb_Draw_Online_Svg(&one, 1, mtb_Panel_Clear_Screen)) mtb_App_Show_Message(THIS_APP, "NO PICTURE", "TRYING AGAIN SOON");
+        if(!mtb_App_Wait(THIS_APP, 8000)) continue;
+
+        mtb_Download_Multi_Svg(two, 2);                         // Download both first, so that they appear together
+        mtb_Draw_Multi_Svg(2, mtb_Panel_Clear_Screen);
+        mtb_App_Wait(THIS_APP, 8000);
+    }
+
+    mtb_Delete_This_App(THIS_APP);
 }

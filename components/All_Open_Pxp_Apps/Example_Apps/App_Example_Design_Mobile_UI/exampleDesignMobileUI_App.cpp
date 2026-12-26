@@ -29,15 +29,8 @@ EXT_RAM_BSS_ATTR static ExampleUI_Settings_t settings;
 EXT_RAM_BSS_ATTR static char shownFruit[12];
 static uint32_t beeps = 0;
 
-EXT_RAM_BSS_ATTR TaskHandle_t exampleDesignMobileUI_Task_H = NULL;
-void exampleDesignMobileUI_Task(void *dApplication);
-
-EXT_RAM_BSS_ATTR Mtb_Applications_FullScreen *exampleDesignMobileUI_App;
-Mtb_Applications* exampleDesignMobileUI_App_GetInstance() {
-    if (!exampleDesignMobileUI_App) exampleDesignMobileUI_App = new Mtb_Applications_FullScreen(exampleDesignMobileUI_Task, &exampleDesignMobileUI_Task_H, "exampleDesignMobileUI_App", {11,0}, 4096);
-    return exampleDesignMobileUI_App;
-}
-MTB_REGISTER_APP_WITH_UI(exampleDesignMobileUI_App, 11, 0, manifest, ui_api, ui_data)
+static void exampleDesignMobileUI_Task(void* dApplication);
+MTB_DEFINE_APP(exampleDesignMobileUI_App, Mtb_Applications_FullScreen, exampleDesignMobileUI_Task, 11, 0, 4096, manifest, ui_api, ui_data)
 
 //****************************************************************************************
 // Tell the page what every control should show
@@ -146,7 +139,7 @@ static void draw(bool titleVisible) {
     if(settings.bar > 0) mtb_Panel_Fill_Rect(5, 48, 5 + settings.bar * 117 / 100, 54, settings.accentColor);
 }
 
-void exampleDesignMobileUI_Task(void* dApplication){
+static void exampleDesignMobileUI_Task(void* dApplication){
     Mtb_Applications *THIS_APP = (Mtb_Applications *)dApplication;
 
     // The defaults stay if nothing is saved yet

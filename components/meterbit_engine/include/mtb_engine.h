@@ -665,6 +665,31 @@ struct Mtb_App_AutoRegister {
     };                                                                        \
     static Mtb_App_AutoRegister appName##_registrar(&appName##_reg_entry);
 
+/**
+ * @brief Everything that a new app needs besides its task function, in one line. App_TemplateApp uses it.
+ *
+ * It defines the app's variable and task handle, creates the app the first time it is started, and puts it
+ * on the web page. All of it is static, so two apps can use the same names in their own files.
+ *
+ * @param appName       Name for the app's variable, for example myApp.
+ * @param AppClass      Mtb_Applications_StatusBar or Mtb_Applications_FullScreen.
+ * @param taskFunction  The app's task function: static void myApp_Task(void* dApplication).
+ * @param genApp        First number of the app's ID.  The two numbers together must differ from those of
+ * @param speApp        Second number of the app's ID. every other app.
+ * @param stackBytes    Stack size. 6144 suits most apps, 8192 those that use the internet a lot.
+ * @param manifestJson  Name, description, author and version.
+ * @param uiJson        The controls, or nullptr.
+ * @param dataJson      The lists that the controls offer, or nullptr.
+ */
+#define MTB_DEFINE_APP(appName, AppClass, taskFunction, genApp, speApp, stackBytes, manifestJson, uiJson, dataJson) \
+    EXT_RAM_BSS_ATTR static TaskHandle_t appName##_Task_H;                    \
+    EXT_RAM_BSS_ATTR static AppClass* appName;                                \
+    static Mtb_Applications* appName##_GetInstance() {                        \
+        if (!appName) appName = new AppClass(taskFunction, &appName##_Task_H, #appName, {genApp, speApp}, stackBytes); \
+        return appName;                                                       \
+    }                                                                         \
+    MTB_REGISTER_APP_WITH_UI(appName, genApp, speApp, manifestJson, uiJson, dataJson)
+
 /* ---- System service extern handles ---- */
 extern Mtb_Services* mtb_App_Launcher_Sv;          /**< Dequeues and launches app task requests. */
 extern Mtb_Services* mtb_App_BleComm_Parser_Sv;    /**< Processes BLE application-channel JSON commands. */
@@ -701,8 +726,5 @@ extern Mtb_Applications_FullScreen* usbOTA_Update_App;           /**< USB OTA fi
 extern Mtb_Applications_FullScreen* bleOTA_Update_App;           /**< BLE OTA firmware update app. App ID: {12,1}. */
 extern Mtb_Applications_FullScreen* ghotaOTA_Check_Update_App;   /**< GitHub OTA update check app. App ID: {12,2}. */
 extern Mtb_Applications_FullScreen* ghotaOTA_Perform_Update_App; /**< GitHub OTA firmware flash app. App ID: {12,3}. */
-
-/* ---- Example applications ---- */
-extern Mtb_Applications_FullScreen* exampleDesignMobileUI_App;   /**< Mobile UI design example app. App ID: {11,0}. */
 
 #endif

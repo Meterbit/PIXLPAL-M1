@@ -1,39 +1,12 @@
-# Polygon FX App
+# Currency Rates (Polygon FX)
 
-This application displays currency exchange rates from the [Polygon.io](https://polygon.io/) API on the PIXLPAL matrix display. The app is built as a status bar application so it runs alongside the system clock.
+Shows the latest exchange rate between two currencies, from [Polygon.io](https://polygon.io/), below the status bar.
 
-## BLE Commands
+Its settings are on the PIXLPAL's web page, under **Apps**: the currencies, how often to ask for the rate, and the API key. The app needs a key, which you can get from Polygon.io. A key that does not include live rates gets the previous day's closing rate.
 
-The app listens on BLE route `4/3` and accepts the following commands:
-
-| Field       | Description                          |
-|-------------|--------------------------------------|
-| `pair`      | Currency pair to request (e.g. `EUR/USD`) |
-| `dInterval` | Update interval in seconds           |
-| `api_key`   | Polygon API key                      |
-
-Send a JSON object containing the desired fields and `app_command` number. The provided values are stored in NVS and persist across restarts.
-
-## Persistent Settings
-
-```cpp
-struct PolygonFX_t {
-    char pair[20];       // Currency pair
-    char apiToken[100];  // API key
-    int16_t updateInterval; // Refresh interval in seconds
-};
-```
-
-Settings are loaded from NVS namespace `polygonFX` at start up. If no API key is stored the HTTP request will fail until you provide one over BLE.
-
-## Network Security
-
-`WiFiClientSecure` is used to connect to the Polygon HTTPS endpoint. The project currently calls `setInsecure()` which disables certificate validation. Replace this with a call to `esp_crt_bundle_attach` or provide a CA certificate if you need strict TLS checking.
+The settings are stored on the device under the name `polygonFX`. The page is never sent the key.
 
 ## Files
 
-- `polygonFX.cpp` – main application logic
-- `include/polygonFX.h` – data structures and task prototype
-- `CMakeLists.txt` – component registration
-
-
+- `polygonFX.cpp`: the app
+- `include/polygonFX_ui.h`: its controls on the web page

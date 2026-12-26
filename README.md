@@ -4,7 +4,7 @@
 Pixlpal is a smart AIoT desktop companion featuring an interactive 128×64 RGB LED matrix display.  
 The **Pixlpal-M1** firmware is built on the **ESP-IDF** framework, combining ESP-IDF components, Arduino libraries, and custom applications for the ESP32-S3 SoC.  
 
-Each application runs as a standalone **FreeRTOS** task and can be launched via BLE commands from the Pixlpal Android or iOS mobile app.  
+Each application runs as a standalone **FreeRTOS** task and can be started and controlled from a web page that the Pixlpal itself hosts, on any phone or computer in the same Wi-Fi.  
 The firmware demonstrates how to build network-enabled visual applications such as clocks, calendars, stock/crypto tickers, AI-powered conversational assistants, and various API integrations.
 
 <p align="center">
@@ -18,7 +18,7 @@ The firmware demonstrates how to build network-enabled visual applications such 
 - **ESP32-S3 Target** – Optimized for neural network acceleration and signal processing.
 - **Flexible Library Integration** – Supports any Arduino library or ESP-IDF component.
 - **Rich Graphics Capabilities** – Draw text, shapes, GIF, PNG, and SVG images.
-- **Connectivity** – Wi-Fi for internet access, BLE for remote control and configuration.
+- **Connectivity** – Wi-Fi for internet access, and a built-in web page for setup and app controls.
 - **Audio Processing** – Microphone input and DAC audio output via I2S (`ESP32-audioI2S` by schreibfaul1).
 - **USB-OTG/CDC** – Read/write USB flash drives, add input and output devices e.g. usb mouse, speakers etc.
 - **Dual OTA Update Modes**:  
@@ -31,7 +31,7 @@ The firmware demonstrates how to build network-enabled visual applications such 
 
 ## Limitations
 - **Requires PSRAM** – Tested on the ESP32-S3 (N16R8: 16 MB flash, 8 MB PSRAM).
-- **No Bluetooth Classic** – BLE 5.0 only; use an external Bluetooth transmitter for wireless audio.
+- **No Bluetooth** – The firmware does not use it; use an external Bluetooth transmitter for wireless audio.
 - **No Battery Management** – No onboard battery system.
 
 ---
@@ -74,101 +74,14 @@ You only need the Tutorials 1 to 8 to work with the Pixlpal-M1 project code.
 
 ---
 
-## Main Program Entry Point
-**`main.cpp` – Application Startup Flow**
-```c++
-#include "Arduino.h"
-#include "mtb_system.h"
-#include "mtb_engine.h"
-#include "mtb_wifi.h"
-#include "mtb_ota.h"
-#include "mtb_littleFs.h"
-#include "mtb_ble.h"
-#include "esp_heap_caps.h"
-#include "exampleEncoderBeepApp.h"
-using namespace std;
+## Make Your Own App
 
-static const char TAG[] = "PXP-MAIN_PROG";
+An app is one folder with a few small files. It can have its own controls on the web page, and you do not need to write any HTML for them.
 
-extern "C" void app_main(){
-    // Initialize Pixlpal System
-    mtb_LittleFS_Init();
-    mtb_RotaryEncoder_Init();
-    mtb_System_Init();
-    mtb_Ble_Comm_Init();
+- [Make your own app](docs/make-an-app.md): copy the template, draw on the panel and add controls.
+- [Controls for the web page](docs/controls.md): every control, with an example to copy.
 
-    // Attempt OTA Update from USB Flash Drive
-    mtb_Launch_This_App(usbOTA_Update_App);
-    while(Mtb_Applications::firmwareOTA_Status != pdFALSE) delay(1000);
-
-    // Read the last executed App from NVS
-    mtb_Read_Nvs_Struct("currentApp", &currentApp, sizeof(Mtb_CurrentApp_t));
-
-    // Initialize Wifi
-    mtb_Wifi_Init();
-
-    // Launch the Last Executed App or Launch a particular App after boot-up
-    // mtb_General_App_Lunch(currentApp);
-    mtb_Launch_This_App(exampleWriteText_App);
-
-    // Declare Variable for monitoring Free/Available internal SRAM
-    size_t free_sram = 0;
-
-    // While Loop prints available Internal SRAM every 2 seconds
-    while (1){
-
-    // Get the total free size of internal SRAM
-    free_sram = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-
-    // Print the free SRAM size
-    ESP_LOGI(TAG, "############ Free Internal SRAM: %zu bytes\n", free_sram);
-
-    // delay 2 seconds
-    delay(2000);
-     }
-
-}
-
-```
-
-### Example Application
-**`exampleWriteTextApp.cpp` – Displaying Fixed & Scrolling Text**
-````c++
-#include <Arduino.h>
-#include "mtb_text_scroll.h"
-#include "mtb_engine.h"
-#include "exampleWriteTextApp.h"
-
-EXT_RAM_BSS_ATTR TaskHandle_t exampleWriteTextApp_Task_H = NULL;
-
-EXT_RAM_BSS_ATTR Mtb_Applications_FullScreen *exampleWriteText_App = new Mtb_Applications_FullScreen(exampleWriteTextApp_Task, &exampleWriteTextApp_Task_H, "exampleWriteTextApp", 4096);
-
-void exampleWriteTextApp_Task(void* dApplication){
-// ****** Initialize the App Parameters
-  Mtb_Applications *thisApp = (Mtb_Applications *)dApplication;
-  mtb_App_Init(thisApp);
-
-// Declare Fixed and Scroll Text Objects
-  Mtb_FixedText_t exampleFixedText(24, 15, Terminal8x12, GREEN);
-  Mtb_ScrollText_t exampleScrollText(5, 40, 118, Terminal6x8, WHITE, 20, 1);
-
-// Write Fixed Text to display
-  exampleFixedText.mtb_Write_String("Hello World.");                     // Write text in default color
-  //exampleFixedText.mtb_Write_Colored_String(" in Color!", PURPLE);     // Write text in different color
-
-  while (MTB_APP_IS_ACTIVE == pdTRUE) {
-
-// Scroll the ScrollText Variable on display every 15 seconds
-  exampleScrollText.mtb_Scroll_This_Text("PIXLPAL - A project by Meterbit Cybernetics");      // Scroll text in default color
-  //exampleScrollText.mtb_Scroll_This_Text("Visit us at www.meterbitcyb.com", CYAN);          // Scroll text in different color
-  
-  delay(15000);
-}
-
-// Clean up the application before exiting
-  mtb_End_This_App(thisApp);
-}
-````
+The examples in `components/All_Open_Pxp_Apps/Example_Apps` are also on the Pixlpal's Apps page, where their names start with "Example".
 
 ## Control Circuit Schematic
 <p align="center">

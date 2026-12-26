@@ -13,7 +13,7 @@
 
 static const char* manifest = R"json(
 {
-  "name": "Controls Example",
+  "name": "Example: Every control",
   "about": "Shows every control that an app can have on this page. Change one and watch the panel.",
   "author": "Meterbit",
   "version": "1.0"
