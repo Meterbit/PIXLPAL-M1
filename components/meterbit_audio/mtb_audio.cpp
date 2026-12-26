@@ -153,7 +153,7 @@ void audio_Out_Processing_Task(void *d_Service){
   mtb_audioPlayer = new MTB_Audio();
   Audio::audio_info_callback = mtb_Audio_Info;
   init_Audio_Out_Processing();
-  uint8_t *audioTextInfoQueue_buffer = (uint8_t *)heap_caps_malloc(6 * sizeof(AudioTextTransfer_T), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  EXT_RAM_BSS_ATTR static uint8_t audioTextInfoQueue_buffer[6 * sizeof(AudioTextTransfer_T)];
   if(audioTextInfo_Q == NULL) audioTextInfo_Q = xQueueCreateStatic(6, sizeof(AudioTextTransfer_T), audioTextInfoQueue_buffer, &xQueueStorage_AudioTextInfo);
   mtb_Read_Nvs_Struct("dev_Volume", &deviceVolume, sizeof(uint8_t));
 

@@ -880,6 +880,7 @@ OpenAI_ChatCompletion::OpenAI_ChatCompletion(OpenAI &openai)
 }
 
 OpenAI_ChatCompletion::~OpenAI_ChatCompletion(){
+  cJSON_Delete(messages);
   if(model != NULL){
     free((void*)model);
   }

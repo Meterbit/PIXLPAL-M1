@@ -157,7 +157,7 @@ myApp->mtb_App_Set_State("hasKey", settings.key[0] != 0);
 3. **Set up before `mtb_App_Init()`:** load the settings, show them on the page and register your functions. Draw after it.
 4. **Check what arrives.** Give each value a default and use `constrain()` and `strlcpy()`, as the template does.
 5. **Do not save in a loop.** The flash memory wears out. Save when something changes.
-6. **Put scrolling text in its own `{ }` block** inside the task. `mtb_Delete_This_App()` ends the task at once, and objects that still exist at that point are never cleaned up.
+6. **Leave the task only at its end.** `mtb_Delete_This_App()` must be the last line. The framework then releases your texts, lists and JSON by itself. Free what you made with `new` or `malloc()` before that line.
 7. **Keep large data out of the stack.** Put `EXT_RAM_BSS_ATTR static` before large variables, which places them in the big external memory.
 
 ## If something goes wrong

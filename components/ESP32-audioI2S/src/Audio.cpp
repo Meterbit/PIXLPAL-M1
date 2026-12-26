@@ -76,7 +76,7 @@ AudioBuffer::AudioBuffer() {
 }
 
 AudioBuffer::~AudioBuffer() {
-    ;
+    if (m_mutex) vSemaphoreDelete(m_mutex);
 }
 
 size_t AudioBuffer::getBufsize() {
@@ -85,7 +85,7 @@ size_t AudioBuffer::getBufsize() {
 
 size_t AudioBuffer::init() {
     m_buffer.alloc(m_mainBuffSize + m_resBuffSize, "AudioBuffer");
-    m_mutex = xSemaphoreCreateBinary();
+    if (!m_mutex) m_mutex = xSemaphoreCreateBinary();
     xSemaphoreGive(m_mutex);
     m_init = true;
     m_startPtr = m_buffer.get();
