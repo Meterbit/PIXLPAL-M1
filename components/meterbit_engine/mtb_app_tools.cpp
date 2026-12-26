@@ -34,6 +34,23 @@ void mtb_App_Show_Message(Mtb_Applications* app, const char* line1, const char* 
     if(line2[0]) bottom.mtb_Write_String(line2);
 }
 
+void mtb_Draw_Big_Digit(int16_t x, int16_t y, uint8_t width, uint8_t height, uint8_t thickness, char digit, uint16_t color) {
+    // The lines that are on, from bit 0: top, right above, right below, bottom, left below, left above, middle
+    static const uint8_t LINES[] = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};
+    const uint8_t on = digit >= '0' && digit <= '9' ? LINES[digit - '0'] : 0;
+    const int half = thickness / 2, left = half, right = width - 1 - half, top = half, middle = height / 2, bottom = height - 1 - half;
+    // A line's ends are pointed, so that neighbours meet at an angle
+    auto inside = [half](int across, int along, int from, int to) { return abs(across) <= half && along - abs(across) > from && along + abs(across) < to; };
+
+    for(int py = 0; py < height; py++) for(int px = 0; px < width; px++){
+        bool lit = (on & 0x01 && inside(py - top, px, left, right)) || (on & 0x02 && inside(px - right, py, top, middle))
+                || (on & 0x04 && inside(px - right, py, middle, bottom)) || (on & 0x08 && inside(py - bottom, px, left, right))
+                || (on & 0x10 && inside(px - left, py, middle, bottom)) || (on & 0x20 && inside(px - left, py, top, middle))
+                || (on & 0x40 && inside(py - middle, px, left, right));
+        mtb_Panel_Draw_PixelRGB565(x + px, y + py, lit ? color : BLACK);
+    }
+}
+
 //****************************************************************************************
 // Keys
 bool mtb_Key_Is_Set(const char* key) {
