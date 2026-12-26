@@ -12,6 +12,8 @@
 #include "mtb_engine.h"
 #include "mtb_text_scroll.h"
 #include "gifdec.h"
+#include "mtb_app_tools.h"
+#include "pixelAnimClock_ui.h"
 
 static const char TAG[] = "PIXL_ANIM_CLOCK";
 
@@ -37,15 +39,12 @@ void pixelAnimChangeButton(button_event_t);
 void pixAnimClockGif_Task(void *);
 void pixAnimClk_App_Task(void *);
 
-void setClockTitleAndColor(JsonDocument&);
-void setPixAnimTheme(JsonDocument&);
-void setPixAnimClkColors(JsonDocument&);
-void selectDisplayAnimation(JsonDocument&);
-void setPixAnimInterval(JsonDocument&);
-void requestNTP_Time(JsonDocument&);
+static void setTitle(JsonDocument&);
+static void setTheme(JsonDocument&);
+static void getTimeAgain(JsonDocument&);
+static void showSettingsOnPage();
 
-Mtb_CentreText_t* headerText;
-Mtb_ScrollText_t* headerTextScroll;
+static volatile bool themeChanged = false;    // Set by the commands, so that only the app draws
 
 EXT_RAM_BSS_ATTR Mtb_Services *pixAnimClkGif_Sv = new Mtb_Services(pixAnimClockGif_Task, &pixAnimClockGif_Task_H, "Anim Clk Task", 2560);
 EXT_RAM_BSS_ATTR Mtb_Applications_FullScreen *pixelAnimClock_App;
@@ -53,14 +52,23 @@ Mtb_Applications* pixelAnimClock_App_GetInstance() {
     if (!pixelAnimClock_App) pixelAnimClock_App = new Mtb_Applications_FullScreen(pixAnimClock_App_Task, &pixAnimClock_Task_H, "Pixel Anim Clk", {0,1}, 2560);
     return pixelAnimClock_App;
 }
-MTB_REGISTER_APP(pixelAnimClock_App, 0, 1)
+MTB_REGISTER_APP_WITH_UI(pixelAnimClock_App, 0, 1, manifest, ui_api, nullptr)
 
 void  pixAnimClock_App_Task(void* dApplication){
   Mtb_Applications *THIS_APP = (Mtb_Applications *)dApplication;
   THIS_APP->mtb_App_Set_EC11_Cb_Fns(pixelAnimChangeButton, mtb_Brightness_Control);
 
-  THIS_APP->mtb_App_Set_Ble_Comm_Fns(setClockTitleAndColor, setPixAnimTheme, setPixAnimClkColors, requestNTP_Time);
+  savedPixAnimClkSet = (PixAnimClkSettings_t){
+      .headerText = "HAPPY HOME",
+      .headerTextColor = BLACK,
+      .themeColor = {TEAL, YELLOW},
+      .animInterval = 1
+  };
+  mtb_Read_Nvs_Struct("pixAnimClk", &savedPixAnimClkSet, sizeof(PixAnimClkSettings_t));
+  showSettingsOnPage();
+  mtb_Show_Clock_Colors_On_Page(THIS_APP);
 
+  THIS_APP->mtb_App_Set_Command_Fns(mtb_Set_Clock_Color, getTimeAgain, setTitle, setTheme);
   THIS_APP->mtb_App_Init(pixAnimClkGif_Sv);
   //************************************************************************************************************************ */
 
@@ -93,26 +101,21 @@ void  pixAnimClock_App_Task(void* dApplication){
   uint8_t pre_Month = 111;
   uint16_t pre_Year = 111;
 
-  headerText = new Mtb_CentreText_t(63, 9, Terminal10x17, YELLOW);
-  headerTextScroll = new Mtb_ScrollText_t(2, 1, 124, Terminal10x17, WHITE, 25, 0xFFFF, 4000);
+  Mtb_CentreText_t headerText(63, 9, Terminal10x17, YELLOW);
+  Mtb_ScrollText_t headerTextScroll(2, 1, 124, Terminal10x17, WHITE, 25, 0xFFFF, 4000);
 
-  savedPixAnimClkSet = (PixAnimClkSettings_t){
-      .headerText = "HAPPY HOME",
-      .headerTextColor = BLACK,
-      .themeColor = {TEAL, YELLOW},
-      .animInterval = 1
+  auto drawTheme = [&](){
+    themeChanged = false;
+    headerTextScroll.mtb_Scroll_Active(STOP_SCROLL);
+    printPixAnimClkThm(savedPixAnimClkSet.themeColor);
+    if(strlen(savedPixAnimClkSet.headerText) < HEADER_TEXT_LIMIT){
+      headerText.mtb_Write_Colored_String(savedPixAnimClkSet.headerText, savedPixAnimClkSet.headerTextColor, savedPixAnimClkSet.themeColor[0]);
+    } else {
+      headerTextScroll.backgroundColor = savedPixAnimClkSet.themeColor[0];
+      headerTextScroll.mtb_Scroll_This_Text(savedPixAnimClkSet.headerText, savedPixAnimClkSet.headerTextColor);
+    }
   };
-
-  mtb_Read_Nvs_Struct("pixAnimClk", &savedPixAnimClkSet, sizeof(PixAnimClkSettings_t));
-
-  
-  printPixAnimClkThm(savedPixAnimClkSet.themeColor);
-  if(strlen(savedPixAnimClkSet.headerText) < HEADER_TEXT_LIMIT){
-    headerText->mtb_Write_Colored_String(savedPixAnimClkSet.headerText, savedPixAnimClkSet.headerTextColor, savedPixAnimClkSet.themeColor[0]);
-  } else {
-    headerTextScroll->backgroundColor = savedPixAnimClkSet.themeColor[0];
-    headerTextScroll->mtb_Scroll_This_Text(savedPixAnimClkSet.headerText, savedPixAnimClkSet.headerTextColor);
-  }
+  drawTheme();
 
 //************************************************** */
     time(&present);
@@ -133,6 +136,10 @@ void  pixAnimClock_App_Task(void* dApplication){
 //************************************************** */
 
   while (THIS_APP_IS_ACTIVE == pdTRUE){
+  if(themeChanged){
+    drawTheme();
+    THIS_APP->elementRefresh = true;        // Drawing the theme wipes the clock
+  }
   time(&present);
   now = localtime(&present);
 
@@ -298,108 +305,42 @@ if(pre_Day != now->tm_mday  || THIS_APP->elementRefresh){
   }
   }
 
-  delete headerText;
-  delete headerTextScroll;
+  headerTextScroll.mtb_Scroll_Active(STOP_SCROLL);
 
   mtb_Delete_This_App(THIS_APP);
 }
 
-//**0*********************************************************************************************************************
-void setClockTitleAndColor(JsonDocument& dCommand){
-  const char *color = NULL;
-  uint16_t titleColor = 0;
-  const char *title = dCommand["clockTitle"];
+//****************************************************************************************
+static void showSettingsOnPage(){
+  pixelAnimClock_App->mtb_App_Set_State("title", "text", String(savedPixAnimClkSet.headerText));
+  pixelAnimClock_App->mtb_App_Set_State("title", "color", mtb_Panel_Color565_To_Text(savedPixAnimClkSet.headerTextColor));
+  pixelAnimClock_App->mtb_App_Set_State("theme", "outer", mtb_Panel_Color565_To_Text(savedPixAnimClkSet.themeColor[0]));
+  pixelAnimClock_App->mtb_App_Set_State("theme", "inner", mtb_Panel_Color565_To_Text(savedPixAnimClkSet.themeColor[1]));
+}
 
-  color = dCommand["color"];
-  titleColor = mtb_Panel_Color32bit_To_Color565(color);
-
-  if(strlen(title) < HEADER_TEXT_LIMIT){
-    headerTextScroll->mtb_Scroll_Active(STOP_SCROLL);
-    headerText->mtb_Write_Colored_String(title, titleColor, savedPixAnimClkSet.themeColor[0]);
-  }else{
-    headerTextScroll->backgroundColor = savedPixAnimClkSet.themeColor[0];
-    headerTextScroll->mtb_Scroll_Active(STOP_SCROLL);
-    headerTextScroll->mtb_Scroll_This_Text(title, titleColor);
-  }
-
-  strcpy(savedPixAnimClkSet.headerText, title);
-  savedPixAnimClkSet.headerTextColor = titleColor;
+static void settingsChanged(){
   mtb_Write_Nvs_Struct("pixAnimClk", &savedPixAnimClkSet, sizeof(PixAnimClkSettings_t));
-}
-//**1*********************************************************************************************************************
-void setPixAnimTheme(JsonDocument& dCommand){
-    const char* color = NULL;
-    const char* name = dCommand["name"];
-
-    mtb_Read_Nvs_Struct("pixAnimClk", &savedPixAnimClkSet, sizeof(PixAnimClkSettings_t));
-
-    if (strcmp(name, "Outer Shell") == 0){
-    color = dCommand["value"];
-
-    savedPixAnimClkSet.themeColor[0] = mtb_Panel_Color32bit_To_Color565(color);
-    }
-    else if (strcmp(name, "Inner Shell") == 0){
-    color = dCommand["value"];
-
-    savedPixAnimClkSet.themeColor[1] = mtb_Panel_Color32bit_To_Color565(color);
-    } else color = NULL;
-
-    printPixAnimClkThm(savedPixAnimClkSet.themeColor);
-
-  if(strlen(savedPixAnimClkSet.headerText) < HEADER_TEXT_LIMIT){
-    headerTextScroll->mtb_Scroll_Active(STOP_SCROLL);
-    headerText->mtb_Write_Colored_String(savedPixAnimClkSet.headerText, savedPixAnimClkSet.headerTextColor, savedPixAnimClkSet.themeColor[0]);
-  } else {
-    headerTextScroll->backgroundColor = savedPixAnimClkSet.themeColor[0];
-    headerTextScroll->mtb_Scroll_Active(STOP_SCROLL);
-    headerTextScroll->mtb_Scroll_This_Text(savedPixAnimClkSet.headerText, savedPixAnimClkSet.headerTextColor);
-  }
-
-    xQueueSend(clock_Update_Q, &clk_Updt, 0);
-    mtb_Write_Nvs_Struct("pixAnimClk", &savedPixAnimClkSet, sizeof(PixAnimClkSettings_t));
-}
-//**2*********************************************************************************************************************
-void setPixAnimClkColors(JsonDocument& dCommand){
-  const char *color = NULL;
-  const char *name = dCommand["name"];
-  Clock_Colors clk_Cols;
-
-  mtb_Read_Nvs_Struct("Clock Cols", &clk_Cols, sizeof(Clock_Colors));
-
-  if (strcmp(name, "Hour/Minute") == 0)
-  {
-    color = dCommand["value"];
-    
-
-    clk_Cols.hourMinColour = mtb_Panel_Color32bit_To_Color565(color);
-    }
-    else if (strcmp(name, "Seconds") == 0){
-    color = dCommand["value"];
-
-    clk_Cols.secColor = mtb_Panel_Color32bit_To_Color565(color);
-    }
-    else if (strcmp(name, "Meridiem") == 0){
-    color = dCommand["value"];
-
-    clk_Cols.meridiemColor = mtb_Panel_Color32bit_To_Color565(color);
-    }
-    else if (strcmp(name, "Weekday") == 0){
-    color = dCommand["value"];
-
-    clk_Cols.weekDayColour = mtb_Panel_Color32bit_To_Color565(color);
-    }
-    else if (strcmp(name, "Date") == 0){
-    color = dCommand["value"];
-
-    clk_Cols.dateColour = mtb_Panel_Color32bit_To_Color565(color);
-    } else color = NULL;
-
-    mtb_Write_Nvs_Struct("Clock Cols", &clk_Cols, sizeof(Clock_Colors));
-    xQueueSend(clock_Update_Q, &clk_Cols, 0);
+  showSettingsOnPage();
+  themeChanged = true;
 }
 
-void requestNTP_Time(JsonDocument& dCommand){
+// The clock colours are app_command 0
+static void getTimeAgain(JsonDocument&){                        // app_command 1
   mtb_Launch_This_Service(mtb_Sntp_Time_Sv);
+}
+
+static void setTitle(JsonDocument& command){                    // app_command 2
+  strlcpy(savedPixAnimClkSet.headerText, mtb_Plain_Text(command["clockTitle"] | "").c_str(), sizeof(savedPixAnimClkSet.headerText));
+  savedPixAnimClkSet.headerTextColor = mtb_Command_Color(command, "color");
+  settingsChanged();
+}
+
+static void setTheme(JsonDocument& command){                    // app_command 3
+  const char* id = command["id"] | "";
+  if(strcmp(id, "outer") == 0) savedPixAnimClkSet.themeColor[0] = mtb_Command_Color(command);
+  else if(strcmp(id, "inner") == 0) savedPixAnimClkSet.themeColor[1] = mtb_Command_Color(command);
+  else return;
+  settingsChanged();
 }
 
 void pixelAnimChangeButton(button_event_t button_Data){

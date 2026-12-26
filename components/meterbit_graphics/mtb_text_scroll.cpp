@@ -15,6 +15,7 @@
 #include "mtb_nvs.h"
 #include "mtb_buzzer.h"
 #include "mtb_engine.h"
+#include "mtb_app_tools.h"
 
 EXT_RAM_BSS_ATTR StaticQueue_t xQueueStorage_Scrolls[5] = {NULL};;
 EXT_RAM_BSS_ATTR TaskHandle_t scrollText_Handles[5] = {NULL};
@@ -208,7 +209,9 @@ void  mtb_Text_Scrolls_Init(void){
     mtb_Scroll_Tasks_Sv[4]->service = scrollText_4_Task;
 }
 //**************************************************************************************
-void Mtb_ScrollText_t::mtb_Scroll_This_Text(const char* dText){
+void Mtb_ScrollText_t::mtb_Scroll_This_Text(const char* originalText){
+    String plainText = mtb_Plain_Text(originalText);        // The fonts only have plain letters.
+    const char* dText = plainText.c_str();
     int spaceCount = countCharOccurrences(dText, ' ');
     Mtb_ScrollText_t scroller;
     uint32_t charCount = strlen(dText);
@@ -246,9 +249,11 @@ void Mtb_ScrollText_t::mtb_Scroll_This_Text(const char* dText){
             this->scrollTaskHandling = i;
             xQueueSend(scroll_Q[i], this, portMAX_DELAY);
             mtb_Launch_This_Service(mtb_Scroll_Tasks_Sv[i]);
-            break;
+            return;
             }
         }
+        for (int i = 0; i < stretch; i++) free(dText_Raw[i]);     // All the scrollers are busy, so this text is not shown.
+        free(dText_Raw);
     }
 }
 //**************************************************************************************

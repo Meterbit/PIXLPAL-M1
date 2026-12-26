@@ -1,201 +1,110 @@
+#include <Arduino.h>
 #include "mtb_engine.h"
-#include <HTTPClient.h>
-#include "FS.h"
-#include <LittleFS.h>
-#include <ArduinoJson.h>
-#include "mtb_text_scroll.h"
+#include "mtb_graphics.h"
+#include "mtb_app_tools.h"
+#include "newsAPI_ui.h"
 
-// Global variables and handles
-EXT_RAM_BSS_ATTR SemaphoreHandle_t newsAPI_UpdateSem = NULL;
-EXT_RAM_BSS_ATTR TimerHandle_t newsAPI_UpdateTimer_H = NULL;
+struct NewsAPI_Settings_t {
+    char key[100];
+    char category[20];
+    uint16_t minutes;       // Between requests. Free keys allow about 100 requests a day.
+};
+
+EXT_RAM_BSS_ATTR static NewsAPI_Settings_t settings;
+
 EXT_RAM_BSS_ATTR TaskHandle_t newsAPI_Task_H = NULL;
 void newsAPI_App_Task(void *);
 
-uint32_t newsAPI_UpdateInterval = 60000; // Update every 60 seconds by default
-String newsAPI_APIKey = "get api key from https://newsapi.org/"; // Replace with your actual newsAPI key token
-String newsAPI_Language = "en";  // Default language for headlines
-
-// Pre-defined colors for each headline line (16-bit colors)
-uint16_t newsHeadlineColors[] = { WHITE, CYAN, GREEN, YELLOW, ORANGE, MAGENTA, BLUE, RED };
-
-#define MAX_HEADLINES 8
-// Global array to hold Mtb_ScrollText_t objects for each headline line.
-Mtb_ScrollText_t* newsHeadlineScrolls[MAX_HEADLINES] = {0};
-
-// Forward declarations of BLE command functions
-void showLatestNewsAPI(JsonDocument& dCommand);
-void setNewsAPIUpdateInterval(JsonDocument& dCommand);
-void setNewsAPI_APIKey(JsonDocument& dCommand);
-void setNewsAPI_Language(JsonDocument& dCommand);
-
-
-String fetchNewsAPI_Headlines();
-void displayNewsAPI_Headlines(String headlines);
-
-
-// Forward declaration for button event handler
-void buttonNewsAPI_Handler(button_event_t button_Data);
-
-// Timer callback to trigger news updates.
-void newsAPI_TimerCallback(TimerHandle_t timer) {
-    xSemaphoreGive(newsAPI_UpdateSem);
-}
-
 EXT_RAM_BSS_ATTR Mtb_Applications_StatusBar *newsAPI_App;
 Mtb_Applications* newsAPI_App_GetInstance() {
-    if (!newsAPI_App) newsAPI_App = new Mtb_Applications_StatusBar(newsAPI_App_Task, &newsAPI_Task_H, "NewsAPI App", {1,2}, 4096);
+    if (!newsAPI_App) newsAPI_App = new Mtb_Applications_StatusBar(newsAPI_App_Task, &newsAPI_Task_H, "NewsAPI App", {1,2}, 6144);
     return newsAPI_App;
 }
-MTB_REGISTER_APP(newsAPI_App, 1, 2)
+MTB_REGISTER_APP_WITH_UI(newsAPI_App, 1, 2, manifest, ui_api, ui_data)
 
-// Main task for the News Ticker app.
-void newsAPI_App_Task(void * dApplication) {
+//****************************************************************************************
+static void showSettingsOnPage() {
+    newsAPI_App->mtb_App_Set_State("minutes", settings.minutes);
+    newsAPI_App->mtb_App_Set_State("category", String(settings.category));
+    newsAPI_App->mtb_App_Set_State("hasKey", mtb_Key_Is_Set(settings.key));     // Never send a key back to the page
+}
+
+static void settingsChanged() {
+    mtb_Write_Nvs_Struct("newsApiSet", &settings, sizeof(settings));
+    showSettingsOnPage();
+    newsAPI_App->elementRefresh = true;
+}
+
+static void getAgain(JsonDocument&) {                           // app_command 0
+    newsAPI_App->elementRefresh = true;
+}
+
+static void setMinutes(JsonDocument& command) {                 // app_command 1
+    settings.minutes = constrain(command["minutes"] | 30, 15, 240);
+    settingsChanged();
+}
+
+static void setKey(JsonDocument& command) {                     // app_command 2
+    mtb_Copy_Key(settings.key, sizeof(settings.key), command["key"] | "");
+    settingsChanged();
+}
+
+static void setCategory(JsonDocument& command) {                 // app_command 3
+    const char* category = command["category"] | "";
+    if(!category[0]) return;
+    for(const char* c = category; *c; c++) if(!islower((uint8_t)*c)) return;      // It becomes part of a web address
+    strlcpy(settings.category, category, sizeof(settings.category));
+    settingsChanged();
+}
+
+static void onButton(button_event_t button_Data) {
+    if(button_Data.type == BUTTON_PRESSED) newsAPI_App->elementRefresh = true;
+}
+
+//****************************************************************************************
+void newsAPI_App_Task(void* dApplication) {
     Mtb_Applications *THIS_APP = (Mtb_Applications *)dApplication;
-    
-    // Register BLE command functions.
-    THIS_APP->mtb_App_Set_Ble_Comm_Fns(showLatestNewsAPI, setNewsAPIUpdateInterval, setNewsAPI_APIKey, setNewsAPI_Language);
-    
-    // Set button and encoder handlers.
-    THIS_APP->mtb_App_Set_EC11_Cb_Fns(buttonNewsAPI_Handler, mtb_Brightness_Control);
 
-    // Initialize app services.
+    settings = (NewsAPI_Settings_t){"", "general", 30};
+    mtb_Read_Nvs_Struct("newsApiSet", &settings, sizeof(settings));
+    showSettingsOnPage();
+
+    THIS_APP->mtb_App_Set_EC11_Cb_Fns(onButton, mtb_Brightness_Control);
+    THIS_APP->mtb_App_Set_Command_Fns(getAgain, setMinutes, setKey, setCategory);
     THIS_APP->mtb_App_Init();
-    
-    if (newsAPI_UpdateSem == NULL)
-        newsAPI_UpdateSem = xSemaphoreCreateBinary();
-    if (newsAPI_UpdateTimer_H == NULL)
-        newsAPI_UpdateTimer_H = xTimerCreate("newsUpdateTimer", pdMS_TO_TICKS(newsAPI_UpdateInterval), pdTRUE, NULL, newsAPI_TimerCallback);
-    
-    if (newsAPI_UpdateInterval > 0)
-        xTimerStart(newsAPI_UpdateTimer_H, 0);
-    
-    // Perform an initial news fetch and display.
-    String headlines = fetchNewsAPI_Headlines();
-    displayNewsAPI_Headlines(headlines);
-    
-    // Main loop: update headlines when the semaphore is given (by timer or button press).
+
+    JsonDocument doc;
+    std::vector<String> headlines;
     while (THIS_APP_IS_ACTIVE == pdTRUE) {
-        if (xSemaphoreTake(newsAPI_UpdateSem, portMAX_DELAY) == pdTRUE) {
-            headlines = fetchNewsAPI_Headlines();
-            displayNewsAPI_Headlines(headlines);
+        THIS_APP->elementRefresh = false;
+        const char* key = mtb_Key_Is_Set(settings.key) ? settings.key : "";
+        if(!key[0]){
+            mtb_App_Show_Message(THIS_APP, "NEWSAPI NEEDS A KEY", "ADD IT ON WEB PAGE");
+            THIS_APP->mtb_App_Set_State("status", "Add a NewsAPI key below to start.");
+            mtb_App_Wait(THIS_APP, MTB_WAIT_FOR_CHANGE);
+            continue;
+        }
+        mtb_App_Show_Message(THIS_APP, "GETTING THE NEWS");
+        if(!mtb_App_Wait_For_Internet(THIS_APP)) continue;
+
+        char url[250];                                          // Holds the key, so never log it
+        snprintf(url, sizeof(url), "https://newsapi.org/v2/top-headlines?country=us&category=%s&apiKey=%s", settings.category, key);
+        int status = mtb_Get_Json(url, doc);
+        if(status == 200){
+            headlines.clear();
+            for(JsonVariant article : doc["articles"].as<JsonArray>()){
+                const char* title = article["title"] | "";
+                if(title[0]) headlines.push_back(title);
+            }
+            doc.clear();
+            THIS_APP->mtb_App_Set_State("status", headlines.empty() ? String("No headlines for this choice.") : "Showing " + String(headlines.size()) + " headlines.");
+        } else THIS_APP->mtb_App_Set_State("status", mtb_Http_Problem(status));
+
+        if(status == 200 && !headlines.empty()) mtb_App_Show_Headlines(THIS_APP, headlines, settings.minutes * 60000UL);
+        else {
+            mtb_App_Show_Message(THIS_APP, status == 200 ? "NO HEADLINES" : status == 401 || status == 403 ? "KEY REFUSED" : "NO ANSWER YET", "", ORANGE);
+            mtb_App_Wait(THIS_APP, status < 0 ? 30000 : settings.minutes * 60000UL);
         }
     }
     mtb_Delete_This_App(THIS_APP);
-}
-
-// This function uses GNews API to fetch the latest headlines.
-// It returns a string with each headline separated by a newline.
-String fetchNewsAPI_Headlines() {
-    String headlines;
-    HTTPClient http;
-    String apiUrl = "get the endpoints from https://newsapi.org/" + newsAPI_APIKey + "&lang=" + newsAPI_Language;
-    http.begin(apiUrl);
-    int httpResponseCode = http.GET();
-    if (httpResponseCode > 0){
-        String payload = http.getString();
-        JsonDocument doc;
-        DeserializationError error = deserializeJson(doc, payload);
-        if (!error) {
-            if (doc.containsKey("articles")) {
-                JsonArray articles = doc["articles"].as<JsonArray>();
-                for (JsonObject article : articles) {
-                    const char* title = article["title"];
-                    if (title != nullptr) {
-                        headlines += String(title) + "\n";
-                    }
-                }
-                if (headlines.endsWith("\n")) {
-                    headlines = headlines.substring(0, headlines.length() - 1);
-                }
-            } else {
-                headlines = "No articles found.";
-            }
-        } else {
-            headlines = "Error parsing news data.";
-        }
-    } else {
-        headlines = "Failed to fetch news.";
-    }
-    http.end();
-    return headlines;
-}
-
-// Helper function to display headlines using Mtb_ScrollText_t.
-// Each headline is shown on its own line (y = line * 8) with a unique color.
-void displayNewsAPI_Headlines(String headlines) {
-    // Clear the display before updating
-    mtb_Panel_Fill_Screen(BLACK);
-    
-    int headlineIndex = 0;
-    int start = 0;
-    while (start < headlines.length() && headlineIndex < MAX_HEADLINES) {
-        int newlineIndex = headlines.indexOf('\n', start);
-        String lineText;
-        if (newlineIndex == -1) {
-            lineText = headlines.substring(start);
-            start = headlines.length();
-        } else {
-            lineText = headlines.substring(start, newlineIndex);
-            start = newlineIndex + 1;
-        }
-        // For each line, create a Mtb_ScrollText_t object if it doesn't already exist.
-        // Use x=0, full width of 128, and y position as (line index * 8).
-        if (newsHeadlineScrolls[headlineIndex] == NULL) {
-            newsHeadlineScrolls[headlineIndex] = new Mtb_ScrollText_t(
-                0, 
-                headlineIndex * 8, 
-                128,
-                Terminal6x8, 
-                newsHeadlineColors[headlineIndex % (sizeof(newsHeadlineColors) / sizeof(newsHeadlineColors[0]))], 
-                20, 
-                1
-            );
-        }
-        // Set the scrolling text with the corresponding color.
-        newsHeadlineScrolls[headlineIndex]->mtb_Scroll_This_Text(
-            lineText, 
-            newsHeadlineColors[headlineIndex % (sizeof(newsHeadlineColors) / sizeof(newsHeadlineColors[0]))]
-        );
-        headlineIndex++;
-    }
-    // Stop scrolling for any remaining Mtb_ScrollText_t objects if fewer headlines are available.
-    for (int i = headlineIndex; i < MAX_HEADLINES; i++) {
-        if (newsHeadlineScrolls[i] != NULL) {
-            newsHeadlineScrolls[i]->mtb_Scroll_Active(STOP_SCROLL);
-        }
-    }
-}
-
-// Button event handler: trigger an immediate news update on button press.
-void buttonNewsAPI_Handler(button_event_t button_Data) {
-    if (button_Data.type == BUTTON_PRESSED) {
-        xSemaphoreGive(newsAPI_UpdateSem);
-    }
-}
-
-// BLE Command Functions
-
-// Command to manually update news headlines.
-void showLatestNewsAPI(JsonDocument& dCommand) {
-    xSemaphoreGive(newsAPI_UpdateSem);
-}
-
-// Command to set the news update interval (in milliseconds).
-void setNewsAPIUpdateInterval(JsonDocument& dCommand) {
-    uint32_t interval = dCommand["interval"];
-    newsAPI_UpdateInterval = interval;
-    if (xTimerIsTimerActive(newsAPI_UpdateTimer_H) == pdTRUE)
-        xTimerStop(newsAPI_UpdateTimer_H, 0);
-    xTimerChangePeriod(newsAPI_UpdateTimer_H, pdMS_TO_TICKS(newsAPI_UpdateInterval), 0);
-    xTimerStart(newsAPI_UpdateTimer_H, 0);
-}
-
-// Command to update the API key for news fetching.
-void setNewsAPI_APIKey(JsonDocument& dCommand) {
-    newsAPI_APIKey = String(dCommand["api_key"].as<const char*>());
-}
-
-// Command to update the language code for the news headlines.
-void setNewsAPI_Language(JsonDocument& dCommand) {
-    newsAPI_Language = String(dCommand["language"].as<const char*>());
 }

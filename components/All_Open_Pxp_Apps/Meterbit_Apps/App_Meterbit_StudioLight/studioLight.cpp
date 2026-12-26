@@ -1,147 +1,112 @@
 #include <Arduino.h>
-#include <HTTPClient.h>
-#include "mtb_github.h"
-#include "mtb_text_scroll.h"
-#include <time.h>
-#include <FS.h>
-#include <LittleFS.h>
-#include <ArduinoJson.h>
+#include "mtb_engine.h"
 #include "mtb_graphics.h"
 #include "mtb_nvs.h"
-#include "mtb_engine.h"
-#include "mtb_buzzer.h"
+#include "mtb_app_tools.h"
+#include "studioLight_ui.h"
 
 #define FULLSCREEN_MODE     0
 #define HALFSCREEN_MODE     1
 #define CYCLE_MODE          2
+#define COLORS              5
 
 struct StudioLight_Data_t {
-uint16_t studioLightColor[5] = {WHITE, PURPLE, GREEN, YELLOW, BLUE}; //, MAGENTA, PALE_AZURE, EBONY, SWEET_BROWN, SKOBELOFF}; // 
-uint8_t studioLightColorMode = FULLSCREEN_MODE;
-uint16_t studioLightDuration = 100;
+    uint16_t studioLightColor[COLORS];
+    uint8_t studioLightColorMode;
+    uint16_t studioLightDuration;       // In tenths of a second
 };
 
-EXT_RAM_BSS_ATTR StudioLight_Data_t studioLightsInfo;
-EXT_RAM_BSS_ATTR SemaphoreHandle_t studioLightMode_Sem_H = NULL;
+EXT_RAM_BSS_ATTR static StudioLight_Data_t studioLightsInfo;
 
 EXT_RAM_BSS_ATTR TaskHandle_t studioLight_Task_H = NULL;
 void studioLight_App_Task(void *);
-// supporting functions
-
-// button and encoder functions
-void selectStudioLightColorButton(button_event_t button_Data);
-
-// bluetooth functions
-void setStudioLightColors(JsonDocument&);
-void setScreenBrightness(JsonDocument&);
-void setStudioLightMode(JsonDocument&);
-void setStudioLightDuration(JsonDocument&);
 
 EXT_RAM_BSS_ATTR Mtb_Applications_FullScreen *studioLight_App;
 Mtb_Applications* studioLight_App_GetInstance() {
-    if (!studioLight_App) studioLight_App = new Mtb_Applications_FullScreen(studioLight_App_Task, &studioLight_Task_H, "studioLight", {6,0}, 2048);
+    if (!studioLight_App) studioLight_App = new Mtb_Applications_FullScreen(studioLight_App_Task, &studioLight_Task_H, "studioLight", {6,0}, 3072);
     return studioLight_App;
 }
-MTB_REGISTER_APP(studioLight_App, 6, 0)
+MTB_REGISTER_APP_WITH_UI(studioLight_App, 6, 0, manifest, ui_api, nullptr)
 
-void studioLight_App_Task(void* dApplication){
-  Mtb_Applications *THIS_APP = (Mtb_Applications *)dApplication;
-  THIS_APP->mtb_App_Set_EC11_Cb_Fns(selectStudioLightColorButton, mtb_Brightness_Control);
-  THIS_APP->mtb_App_Set_Ble_Comm_Fns(setStudioLightColors, setScreenBrightness, setStudioLightMode, setStudioLightDuration);
-  THIS_APP->mtb_App_Init();
-  //************************************************************************************ */
-    if(studioLightMode_Sem_H == NULL) studioLightMode_Sem_H = xSemaphoreCreateBinary();
-
-    studioLightsInfo = (StudioLight_Data_t){
-        {WHITE, PURPLE, GREEN, YELLOW, BLUE},
-        FULLSCREEN_MODE,
-        100};
-
-    mtb_Read_Nvs_Struct("studioLight", &studioLightsInfo, sizeof(StudioLight_Data_t));
-
-    xSemaphoreGive(studioLightMode_Sem_H);      // This line of code is needed to make the loop below execute once for the first time.
-
-    uint16_t cycleClockPeriodCounter = 0;
-
-    while (THIS_APP_IS_ACTIVE == pdTRUE){
-        if(xSemaphoreTake(studioLightMode_Sem_H, pdMS_TO_TICKS(100)) == pdTRUE || studioLightsInfo.studioLightColorMode == CYCLE_MODE){
-            if(studioLightsInfo.studioLightColorMode == FULLSCREEN_MODE){
-                mtb_Panel_Fill_Screen(studioLightsInfo.studioLightColor[0]);
-            }else if (studioLightsInfo.studioLightColorMode == HALFSCREEN_MODE){
-                mtb_Panel_Fill_Rect(0, 0, 63, 63, studioLightsInfo.studioLightColor[0]);
-                mtb_Panel_Fill_Rect(63, 0, 127, 63, studioLightsInfo.studioLightColor[1]);
-            }else if (studioLightsInfo.studioLightColorMode == CYCLE_MODE){
-                cycleClockPeriodCounter = studioLightsInfo.studioLightDuration;
-                static uint8_t colorIndex = 0;
-                mtb_Panel_Fill_Screen(studioLightsInfo.studioLightColor[colorIndex]);
-                colorIndex++;
-                if(colorIndex >= 5) colorIndex = 0;
-                while (cycleClockPeriodCounter-->0 && THIS_APP_IS_ACTIVE == pdTRUE && uxSemaphoreGetCount(studioLightMode_Sem_H) < 1) delay(100);
-            }
-        }
+//****************************************************************************************
+static void showSettingsOnPage() {
+    for(int i = 0; i < COLORS; i++){
+        char id[4];
+        snprintf(id, sizeof(id), "%d", i);
+        studioLight_App->mtb_App_Set_State("colors", id, mtb_Panel_Color565_To_Text(studioLightsInfo.studioLightColor[i]));
     }
-    vSemaphoreDelete(studioLightMode_Sem_H);
-    studioLightMode_Sem_H = NULL;
-  mtb_Delete_This_App(THIS_APP);
+    studioLight_App->mtb_App_Set_State("mode", studioLightsInfo.studioLightColorMode);
+    studioLight_App->mtb_App_Set_State("seconds", studioLightsInfo.studioLightDuration / 10);
 }
 
-void selectStudioLightColorButton(button_event_t button_Data){
-            switch (button_Data.type){
-            case BUTTON_RELEASED:
-            break;
-
-            case BUTTON_PRESSED:
-            //xSemaphoreGive(studioLightMode_Sem_H);
-            mtb_Do_Beep(CLICK_BEEP);
-            break;
-
-            case BUTTON_PRESSED_LONG:
-            break;
-
-            case BUTTON_CLICKED:
-            //ESP_LOGI(TAG, "Button Clicked: %d Times\n",button_Data.count);
-            switch (button_Data.count){
-            case 1:
-                break;
-            case 2:
-                break;
-            case 3:
-                break;
-            default:
-                break;
-            }
-                break;
-            default:
-            break;
-			}
+static void settingsChanged() {
+    mtb_Write_Nvs_Struct("studioLight", &studioLightsInfo, sizeof(studioLightsInfo));
+    showSettingsOnPage();
+    studioLight_App->elementRefresh = true;
 }
 
-void setStudioLightColors(JsonDocument& dCommand){
-    uint8_t colorIndex = dCommand["colorIndex"];
-    const char* selectColor = dCommand["colorVal"];
-    studioLightsInfo.studioLightColor[colorIndex] = mtb_Panel_Color32bit_To_Color565(selectColor);
-    xSemaphoreGive(studioLightMode_Sem_H);
-    mtb_Write_Nvs_Struct("studioLight", &studioLightsInfo, sizeof(StudioLight_Data_t));
+static void setColor(JsonDocument& command) {                   // app_command 0
+    int index = atoi(command["id"] | "-1");
+    if(index < 0 || index >= COLORS) return;
+    studioLightsInfo.studioLightColor[index] = mtb_Command_Color(command);
+    settingsChanged();
 }
 
-void setScreenBrightness(JsonDocument& dCommand){
-    uint16_t tempBrightness = dCommand["value"];
-    panelBrightness = (tempBrightness * 2.55) + 1; // One (1) is added to make the 100% correspond to 255
-    mtb_Panel_Set_Brightness(panelBrightness); // 0-255
+static void setBrightness(JsonDocument& command) {              // app_command 1
+    panelBrightness = constrain(command["value"] | 50, 2, 100) * 255 / 100;
+    mtb_Panel_Set_Brightness(panelBrightness);
     mtb_Set_Status_RGB_LED(currentStatusLEDcolor);
     mtb_Write_Nvs_Struct("pan_brghnss", &panelBrightness, sizeof(uint8_t));
 }
 
-void setStudioLightMode(JsonDocument& dCommand){
-    uint8_t mode = dCommand["lightMode"];
-    if(mode <= CYCLE_MODE) studioLightsInfo.studioLightColorMode = mode;
-    xSemaphoreGive(studioLightMode_Sem_H);
-    mtb_Write_Nvs_Struct("studioLight", &studioLightsInfo, sizeof(StudioLight_Data_t));
+static void setMode(JsonDocument& command) {                    // app_command 2
+    studioLightsInfo.studioLightColorMode = constrain(command["lightMode"] | 0, FULLSCREEN_MODE, CYCLE_MODE);
+    settingsChanged();
 }
 
-void setStudioLightDuration(JsonDocument& dCommand){
-    uint16_t duration = dCommand["dInterval"];
-    studioLightsInfo.studioLightDuration = duration * 10;
-    xSemaphoreGive(studioLightMode_Sem_H);
-    mtb_Write_Nvs_Struct("studioLight", &studioLightsInfo, sizeof(StudioLight_Data_t));
+static void setSeconds(JsonDocument& command) {                 // app_command 3
+    studioLightsInfo.studioLightDuration = constrain(command["seconds"] | 10, 1, 120) * 10;
+    settingsChanged();
+}
+
+//****************************************************************************************
+void studioLight_App_Task(void* dApplication){
+    Mtb_Applications *THIS_APP = (Mtb_Applications *)dApplication;
+
+    studioLightsInfo = (StudioLight_Data_t){{WHITE, PURPLE, GREEN, YELLOW, BLUE}, FULLSCREEN_MODE, 100};
+    mtb_Read_Nvs_Struct("studioLight", &studioLightsInfo, sizeof(studioLightsInfo));
+    if(studioLightsInfo.studioLightDuration < 10) studioLightsInfo.studioLightDuration = 10;
+    showSettingsOnPage();
+
+    THIS_APP->mtb_App_Set_EC11_Cb_Fns();
+    THIS_APP->mtb_App_Set_Command_Fns(setColor, setBrightness, setMode, setSeconds);
+    THIS_APP->mtb_App_Init();
+
+    uint8_t cycleIndex = 0;
+    int shownBrightness = -1;
+    uint32_t shownAt = millis();
+    THIS_APP->elementRefresh = true;
+
+    while(THIS_APP_IS_ACTIVE == pdTRUE){
+        const uint16_t* colors = studioLightsInfo.studioLightColor;
+        bool nextColor = studioLightsInfo.studioLightColorMode == CYCLE_MODE && millis() - shownAt >= studioLightsInfo.studioLightDuration * 100UL;
+        if(nextColor) cycleIndex = (cycleIndex + 1) % COLORS;
+
+        if(THIS_APP->elementRefresh || nextColor){
+            THIS_APP->elementRefresh = false;
+            shownAt = millis();
+            if(studioLightsInfo.studioLightColorMode == HALFSCREEN_MODE){
+                mtb_Panel_Fill_Rect(0, 0, 63, 63, colors[0]);
+                mtb_Panel_Fill_Rect(64, 0, 127, 63, colors[1]);
+            } else mtb_Panel_Fill_Screen(colors[studioLightsInfo.studioLightColorMode == CYCLE_MODE ? cycleIndex : 0]);
+        }
+
+        if(panelBrightness != shownBrightness){                 // The knob changes it too
+            shownBrightness = panelBrightness;
+            THIS_APP->mtb_App_Set_State("brightness", (shownBrightness * 100 + 254) / 255);
+        }
+        mtb_App_Wait(THIS_APP, 100);
+    }
+
+    mtb_Delete_This_App(THIS_APP);
 }

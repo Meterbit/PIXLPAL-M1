@@ -1,423 +1,218 @@
+#include <Arduino.h>
+#include <LittleFS.h>
 #include "mtb_engine.h"
-#include <HTTPClient.h>
+#include "mtb_graphics.h"
 #include "mtb_github.h"
 #include "mtb_text_scroll.h"
-#include <time.h>
-#include <FS.h>
-#include <LittleFS.h>
+#include "mtb_app_tools.h"
+#include "cryptoStats_ui.h"
 
-static const char TAG[] = "CRYPTO_STATS";
+#define MAX_COINS 30
+#define COIN_LENGTH 40
+#define UPDATE_SECONDS 60           // How often the price is asked for. A free key has a monthly limit.
 
-#define MAX_COINS 100
-
-struct Crypto_Stat_t {
-  String coinID;
-  String coinSymbol;
-  String currency;
-  char coinFilePath[50];
-  char apiToken[150] = {0};
-  uint8_t coin_No;
-  int16_t cryptoChangeInterval;
+struct Crypto_Settings_t {
+    char coin[COIN_LENGTH];         // The one shown first, as "CoinCap id:symbol", for example "bitcoin:BTC"
+    char key[100];
+    bool cycle;
+    uint16_t seconds;               // Time for each coin while they change by themselves
 };
 
-// Default CryptoCurrency
-EXT_RAM_BSS_ATTR Crypto_Stat_t currentCryptoCurrency;
-
-EXT_RAM_BSS_ATTR SemaphoreHandle_t changeDispCrypto_Sem = NULL;
-EXT_RAM_BSS_ATTR TimerHandle_t cryptoChangeTimer_H = NULL;
-int8_t cryptoIterate = 0;
-
-EXT_RAM_BSS_ATTR String cryptoSymbols[MAX_COINS];
-EXT_RAM_BSS_ATTR String cryptoIDs[MAX_COINS];
-
-int cryptoCount = 0;
-static const char cryptoSymbolsFilePath[] = "/crypto/dCrypto.csv";
-static const char cryptoIDsFilePath[] = "/crypto/dCryptoID.csv";
+EXT_RAM_BSS_ATTR static Crypto_Settings_t settings;
+EXT_RAM_BSS_ATTR static char coins[MAX_COINS][COIN_LENGTH];
+EXT_RAM_BSS_ATTR static char shown[COIN_LENGTH];
+static uint8_t coinCount = 0;
+static const char listPath[] = "/crypto/coins.csv";
 
 EXT_RAM_BSS_ATTR TaskHandle_t cryptoStats_Task_H = NULL;
-
 void cryptoStats_App_Task(void *);
-void readCryptoSymbols(const char *filename, String coinSymbols[], int &count, const int maxSymbols);
-void buttonChangeDisplayCrypto(button_event_t button_Data);
-void crytoChange_TimerCallback(TimerHandle_t);
-
-void showParticularCrypto(JsonDocument&);
-void add_RemoveCryptoSymbol(JsonDocument&);
-void setCryptoChangeInterval(JsonDocument&);
-void setCrytoAPI_key(JsonDocument&);
 
 EXT_RAM_BSS_ATTR Mtb_Applications_StatusBar *coinCap_Stats_App;
 Mtb_Applications* coinCap_Stats_App_GetInstance() {
-    if (!coinCap_Stats_App) coinCap_Stats_App = new Mtb_Applications_StatusBar(cryptoStats_App_Task, &cryptoStats_Task_H, "Crypto Data", {4,1}, 5120);
+    if (!coinCap_Stats_App) coinCap_Stats_App = new Mtb_Applications_StatusBar(cryptoStats_App_Task, &cryptoStats_Task_H, "Crypto Data", {4,1}, 6144);
     return coinCap_Stats_App;
 }
-MTB_REGISTER_APP(coinCap_Stats_App, 4, 1)
+MTB_REGISTER_APP_WITH_UI(coinCap_Stats_App, 4, 1, manifest, ui_api, ui_data)
+
+//****************************************************************************************
+static void showSettingsOnPage() {
+    JsonDocument list;
+    list.to<JsonArray>();
+    for(int i = 0; i < coinCount; i++) list.add(String(coins[i]));
+    coinCap_Stats_App->mtb_App_Set_State("list", list);
+    coinCap_Stats_App->mtb_App_Set_State("cycle", settings.cycle);
+    coinCap_Stats_App->mtb_App_Set_State("seconds", settings.seconds);
+    coinCap_Stats_App->mtb_App_Set_State("hasKey", mtb_Key_Is_Set(settings.key));      // Never send a key back to the page
+}
+
+static void saveSettings() {
+    mtb_Write_Nvs_Struct("cryptoSet", &settings, sizeof(settings));
+    showSettingsOnPage();
+}
+
+// Both parts are needed, and they become part of a web address and of a file name
+static bool copyCoin(char* coin, const char* text) {
+    size_t length = 0;
+    bool inSymbol = false;
+    for(; *text && length + 1 < COIN_LENGTH; text++){
+        if(*text == ':' && !inSymbol && length){ inSymbol = true; coin[length++] = ':'; }
+        else if(isalnum((uint8_t)*text) || (*text == '-' && !inSymbol)) coin[length++] = inSymbol ? toupper((uint8_t)*text) : tolower((uint8_t)*text);
+    }
+    coin[length] = 0;
+    return inSymbol && coin[length - 1] != ':';
+}
+
+static void showNext() {
+    if(!coinCount) return;
+    int index = 0;
+    while(index < coinCount && strcmp(coins[index], shown) != 0) index++;
+    strcpy(shown, coins[index + 1 < coinCount ? index + 1 : 0]);
+}
+
+static void showCoin(JsonDocument& command) {                  // app_command 0
+    char coin[COIN_LENGTH];
+    if(!copyCoin(coin, command["coin"] | "")) return;
+    strcpy(shown, coin);
+    strcpy(settings.coin, coin);
+    saveSettings();
+    coinCap_Stats_App->elementRefresh = true;
+}
+
+static void setList(JsonDocument& command) {                    // app_command 1
+    uint8_t count = 0;
+    for(JsonVariant coin : command["list"].as<JsonArray>()) if(count < MAX_COINS && copyCoin(coins[count], coin | "")) count++;
+    coinCount = count;
+    mtb_Save_List(listPath, coins[0], COIN_LENGTH, coinCount);
+    showSettingsOnPage();
+}
+
+static void setCycle(JsonDocument& command) {                   // app_command 2
+    settings.cycle = command["cycle"] | false;
+    saveSettings();
+}
+
+static void setSeconds(JsonDocument& command) {                 // app_command 3
+    settings.seconds = constrain(command["seconds"] | 30, 10, 300);
+    saveSettings();
+}
+
+static void setKey(JsonDocument& command) {                     // app_command 4
+    mtb_Copy_Key(settings.key, sizeof(settings.key), command["key"] | "");
+    saveSettings();
+    coinCap_Stats_App->elementRefresh = true;
+}
+
+static void onButton(button_event_t button_Data) {
+    if(button_Data.type == BUTTON_PRESSED){
+        showNext();
+        coinCap_Stats_App->elementRefresh = true;
+    } else if(button_Data.type == BUTTON_PRESSED_LONG){
+        settings.cycle = !settings.cycle;
+        saveSettings();
+    }
+}
+
+//****************************************************************************************
+static void drawCoin(JsonDocument& doc, Mtb_ScrollText_t& more) {
+    JsonVariant data = doc["data"];                             // The numbers arrive as text
+    double price = atof(data["priceUsd"] | "0"), percent = atof(data["changePercent24Hr"] | "0"), average = atof(data["vwap24Hr"] | "0");
+    String symbol = data["symbol"] | "";
+    uint16_t percentColor = percent < 0 ? RED : GREEN;
+    struct { const char* tag; String value; uint16_t color; } rows[] = {
+        {"SYM:", symbol, YELLOW},
+        {"PRC:", String(price, price < 100 ? 4 : 2), CYAN},
+        {"D24:", String(percent) + "%", percentColor},
+        {"VWA:", String(average, average < 100 ? 4 : 2), MAGENTA}
+    };
+    for(int i = 0; i < 4; i++){
+        Mtb_FixedText_t tag(38, 13 + i * 10, Terminal6x8, rows[i].color), value(63, 13 + i * 10, Terminal6x8, rows[i].color);
+        mtb_Panel_Fill_Rect(63, 13 + i * 10, i == 1 || i == 2 ? 102 : 127, 20 + i * 10, BLACK);
+        tag.mtb_Write_String(rows[i].tag);
+        value.mtb_Write_String(rows[i].value);
+    }
+    if(percent < 0) mtb_Draw_Local_Png({"/gain_lose/lose.png", 104, 20, 1});
+    else mtb_Draw_Local_Png({"/gain_lose/gain.png", 104, 20, 1});
+
+    if(more.mtb_Scroll_Active()) return;
+    more.mtb_Scroll_This_Text("COIN: " + String(data["name"] | ""), YELLOW);
+    more.mtb_Scroll_This_Text("RANK: " + String(data["rank"] | ""), FUCHSIA);
+    more.mtb_Scroll_This_Text("MKT CAP: " + mtb_Format_Large_Number(atof(data["marketCapUsd"] | "0")) + " USD", GREEN);
+    more.mtb_Scroll_This_Text("CIR SUP: " + mtb_Format_Large_Number(atof(data["supply"] | "0")) + " " + symbol, ORANGE);
+}
 
 void cryptoStats_App_Task(void* dApplication){
-  Mtb_Applications *THIS_APP = (Mtb_Applications *)dApplication;
-  THIS_APP->mtb_App_Set_EC11_Cb_Fns(buttonChangeDisplayCrypto, mtb_Brightness_Control);
-  THIS_APP->mtb_App_Set_Ble_Comm_Fns(showParticularCrypto, add_RemoveCryptoSymbol, setCryptoChangeInterval, setCrytoAPI_key);
-  THIS_APP->mtb_App_Init();
-  //************************************************************************************ */
-    currentCryptoCurrency = (Crypto_Stat_t){
-        "bitcoin",
-        "btc",
-        "usd",
-        "/crypto/cryptIcon_1.png",
-        "get free key @ https://coincap.io/api-key",
-        30
-    };
+    Mtb_Applications *THIS_APP = (Mtb_Applications *)dApplication;
 
-  mtb_Read_Nvs_Struct("cryptoCur", &currentCryptoCurrency, sizeof(Crypto_Stat_t));
-  
-  if(changeDispCrypto_Sem == NULL) changeDispCrypto_Sem = xSemaphoreCreateBinary();
-  if(cryptoChangeTimer_H == NULL) cryptoChangeTimer_H = xTimerCreate("cryptoIntvTim", pdMS_TO_TICKS(currentCryptoCurrency.cryptoChangeInterval>0 ? (currentCryptoCurrency.cryptoChangeInterval * 1000) : (30 * 1000)), true, NULL, crytoChange_TimerCallback);
-  JsonDocument doc;
-  DeserializationError error;
+    settings = (Crypto_Settings_t){"bitcoin:BTC", "", true, 30};
+    mtb_Read_Nvs_Struct("cryptoSet", &settings, sizeof(settings));
+    coinCount = mtb_Load_List(listPath, coins[0], COIN_LENGTH, MAX_COINS);
+    if(!coinCount) for(const char* coin : {"bitcoin:BTC", "ethereum:ETH", "dogecoin:DOGE"}) strcpy(coins[coinCount++], coin);
+    strcpy(shown, settings.coin);
+    showSettingsOnPage();
 
-  Mtb_FixedText_t coinSymbol_tag(38, 13, Terminal6x8, YELLOW);
-  Mtb_FixedText_t current_price_tag(38, 23, Terminal6x8, CYAN);
-  Mtb_FixedText_t price_change_percentage_24h_tag(38, 33, Terminal6x8, GREEN);
-  Mtb_FixedText_t vwap24Hr_tag(38, 43, Terminal6x8, MAGENTA);
-  Mtb_ScrollText_t moreCryptoData (0, 55, 128, Terminal6x8, WHITE, 20, 1);
+    THIS_APP->mtb_App_Set_EC11_Cb_Fns(onButton, mtb_Brightness_Control);
+    THIS_APP->mtb_App_Set_Command_Fns(showCoin, setList, setCycle, setSeconds, setKey);
+    THIS_APP->mtb_App_Init();
 
-  coinSymbol_tag.mtb_Write_String("SYM:");
-  current_price_tag.mtb_Write_String("PRC:");
-  price_change_percentage_24h_tag.mtb_Write_String("D24:");
-  vwap24Hr_tag.mtb_Write_String("VWA:");
+    Mtb_ScrollText_t more(0, 55, 128, Terminal6x8, WHITE, 20, 1);
+    JsonDocument doc;
 
-  Mtb_FixedText_t coinSymbol_txt(63, 13, Terminal6x8, YELLOW);
-  Mtb_FixedText_t current_price_txt(63, 23, Terminal6x8, CYAN);
-  Mtb_FixedText_t price_change_percentage_24h_txt(63, 33, Terminal6x8, GREEN);
-  Mtb_FixedText_t vwap24Hr_txt(63, 43, Terminal6x8, MAGENTA);
-  //Mtb_FixedText_t market_cap_rank_txt(71, 53, Terminal6x8, LEMON);
-  //*********************************************************************************************************
+    while(THIS_APP_IS_ACTIVE == pdTRUE){
+        THIS_APP->elementRefresh = false;
+        char id[COIN_LENGTH], *symbol;
+        strlcpy(id, shown, sizeof(id));
+        symbol = strchr(id, ':');
+        if(!symbol) continue;
+        *symbol++ = 0;
 
-  // Read cryto symbols and IDs from the CSV files
-  readCryptoSymbols(cryptoSymbolsFilePath, cryptoSymbols, cryptoCount, MAX_COINS);
-  readCryptoSymbols(cryptoIDsFilePath, cryptoIDs, cryptoCount, MAX_COINS);
-
-//   ESP_LOGI(TAG, "Found %d coins symbols:\n", cryptoCount);
-//   for (int i = 0; i < cryptoCount; i++) {
-//       ESP_LOGI(TAG, "%s\n", cryptoSymbols[i].c_str());
-//   }
-
-// ESP_LOGI(TAG, "Found %d coins IDs:\n", cryptoCount);
-//   for (int i = 0; i < cryptoCount; i++) {
-//       ESP_LOGI(TAG, "%s\n", cryptoIDs[i].c_str());
-//   }
-
-    // If no symbols are found, write default symbols to the file
-    if (cryptoCount == 0) {
-        File file = LittleFS.open(cryptoSymbolsFilePath, "w");
-        if (file) {
-            String defaultSymbols = "BTC,ETH,DOGE";
-            file.print(defaultSymbols);
-            file.close();
-            //ESP_LOGI(TAG, "Default cryptoCoin symbols written to file.\n");
-
-            // Read the symbols again after writing defaults
-            readCryptoSymbols(cryptoSymbolsFilePath, cryptoSymbols, cryptoCount, MAX_COINS);
-            //ESP_LOGI(TAG, "After writing defaults, found %d cryptoCoin symbols:\n", cryptoCount);
-            for (int i = 0; i < cryptoCount; i++) {
-                //ESP_LOGI(TAG, "%s\n",cryptoSymbols[i].c_str());
-            }
-        } else {
-            ESP_LOGI(TAG, "Failed to write default symbols to file.\n");
+        if(!mtb_Key_Is_Set(settings.key)){
+            mtb_App_Show_Message(THIS_APP, "COINCAP NEEDS A KEY", "ADD IT ON WEB PAGE");
+            THIS_APP->mtb_App_Set_State("status", "Add a CoinCap key below to start.");
+            mtb_App_Wait(THIS_APP, MTB_WAIT_FOR_CHANGE);
+            continue;
         }
+        mtb_App_Show_Message(THIS_APP, symbol);
+        if(!mtb_App_Wait_For_Internet(THIS_APP)) continue;
 
-        File file2 = LittleFS.open(cryptoIDsFilePath, "w");
-        if (file2) {
-            String defaultIDs = "bitcoin, ethereum, dogecoin";
-            file2.print(defaultIDs);
-            file2.close();
-            //ESP_LOGI(TAG, "Default cryptoCoin IDs written to file.\n");
+        Mtb_LocalImage_t icon;
+        String lowerSymbol = symbol;
+        lowerSymbol.toLowerCase();
+        snprintf(icon.imagePath, sizeof(icon.imagePath), "/crypto/%s.png", lowerSymbol.c_str());
+        icon.xAxis = 3; icon.yAxis = 16; icon.scale = 1;
+        if(!LittleFS.exists(icon.imagePath)) mtb_Download_Github_File_To_SPIFFS("cryp_Icons/" + lowerSymbol + ".png", icon.imagePath);
+        char url[100], authorization[110];
+        snprintf(url, sizeof(url), "https://rest.coincap.io/v3/assets/%s", id);
+        snprintf(authorization, sizeof(authorization), "Bearer %s", settings.key);
 
-            // Read the symbols again after writing defaults
-            readCryptoSymbols(cryptoIDsFilePath, cryptoIDs, cryptoCount, MAX_COINS);
-            //ESP_LOGI(TAG, "After writing defaults, found %d cryptoCoin symbols:\n", cryptoCount);
-            for (int i = 0; i < cryptoCount; i++) {
-                //ESP_LOGI(TAG, "%s\n",cryptoIDs[i].c_str());
-            }
-        } else {
-            ESP_LOGI(TAG, "Failed to write default symbols to file.\n");
-        }
-    } 
-
-    if(currentCryptoCurrency.cryptoChangeInterval > 1) xTimerStart(cryptoChangeTimer_H, 0);
-//##############################################################################################################
-//##############################################################################################################
-Mtb_LocalImage_t cryptoIconImg;
-
-while (THIS_APP_IS_ACTIVE == pdTRUE) {
-    // ==================== LOAD NEW COIN FOR DISPLAY ====================
-    String apiUrl = "https://rest.coincap.io/v3/assets/";
-    apiUrl += currentCryptoCurrency.coinID;
-    // ESP_LOGI(TAG, "OUR FINAL URL IS: %s \n", apiUrl.c_str());
-
-    while ((Mtb_Applications::internetConnectStatus != true) && (THIS_APP_IS_ACTIVE == pdTRUE)) delay(1000);
-    currentCryptoCurrency.coinSymbol.toLowerCase();
-    snprintf(cryptoIconImg.imagePath, sizeof(cryptoIconImg.imagePath), "/crypto/%s.png", currentCryptoCurrency.coinSymbol.c_str());
-    cryptoIconImg.xAxis = 3; cryptoIconImg.yAxis = 16; cryptoIconImg.scale = 1;
-    if (!LittleFS.exists(cryptoIconImg.imagePath)) {
-        mtb_Download_Github_File_To_SPIFFS("cryp_Icons/" + currentCryptoCurrency.coinSymbol + ".png", String(cryptoIconImg.imagePath));
-    }
-
-    // ==================== FETCH AND UPDATE EVERY INTERVAL ====================
-    while (THIS_APP_IS_ACTIVE == pdTRUE) {
-        int16_t cryptoDataRequestTim = 20000; // 20 seconds
-        HTTPClient http;
-        http.begin(apiUrl);
-        http.addHeader("Authorization", "Bearer " + String(currentCryptoCurrency.apiToken));
-
-        int httpResponseCode = http.GET();
-
-        if (httpResponseCode == 200) {
-            String payload = http.getString();
-            error = deserializeJson(doc, payload);
-
-            if (!error && doc.containsKey("data")) {
-                JsonObject data = doc["data"];
-
-                String coinSymbol = data["symbol"];
-                String coinPrice = data["priceUsd"];
-                String price_change_percentage_24h = data["changePercent24Hr"];
-                String vwap24Hr = data["vwap24Hr"];
-
-                String coinName = data["name"];
-                String coinRank = data["rank"];
-                String market_cap = data["marketCapUsd"];
-                String circulating_supply = data["supply"];
-
-                mtb_Draw_Local_Png(cryptoIconImg);
-
-                double coinPrice_Double = coinPrice.toDouble();
-                current_price_txt.mtb_Write_String(String(coinPrice_Double, coinPrice_Double < 100 ? 4 : 2));
-                coinSymbol_txt.mtb_Write_String(coinSymbol);
-
-                price_change_percentage_24h_tag.mtb_Write_Colored_String("D24:", price_change_percentage_24h.toDouble() < 0 ? RED : GREEN);
-                double priceChngPercent_Double = price_change_percentage_24h.toDouble();
-                price_change_percentage_24h_txt.mtb_Write_Colored_String(String(priceChngPercent_Double, 2) + "%", priceChngPercent_Double < 0 ? RED : GREEN);
-
-                double vwap24Hours = vwap24Hr.toDouble();
-                vwap24Hr_txt.mtb_Write_String(String(vwap24Hours, vwap24Hours < 100 ? 4 : 2));
-
-                if(price_change_percentage_24h.toDouble() < 0) mtb_Draw_Local_Png({"/gain_lose/lose.png", 104, 20, 1});
-                else mtb_Draw_Local_Png({"/gain_lose/gain.png", 104, 20, 1});
-
-                moreCryptoData.mtb_Scroll_This_Text("COIN: " + coinName, YELLOW);
-                moreCryptoData.mtb_Scroll_This_Text("RANK: " + coinRank, FUCHSIA);
-                moreCryptoData.mtb_Scroll_This_Text("CURR: USD", CYAN);
-                double mkt_Cap_Double = market_cap.toDouble();
-                moreCryptoData.mtb_Scroll_This_Text("MKT CAP: " + mtb_Format_Large_Number(mkt_Cap_Double) + " USD", GREEN);
-                double cir_Supply = circulating_supply.toDouble();
-                moreCryptoData.mtb_Scroll_This_Text("CIR SUP: " + mtb_Format_Large_Number(cir_Supply) + " " + coinSymbol, ORANGE);
+        uint32_t start = millis();
+        bool drawn = false, stay = true;
+        while(stay){
+            int status = mtb_Get_Json(url, doc, "Authorization", authorization);
+            bool known = status == 200 && !doc["data"].isNull(), noSuchCoin = status == 404 || (status == 200 && !known);
+            if(known){
+                if(!drawn){
+                    mtb_Panel_Fill_Rect(0, 10, 127, 63, BLACK);
+                    if(LittleFS.exists(icon.imagePath)) mtb_Draw_Local_Png(icon);
+                }
+                drawn = true;
+                drawCoin(doc, more);
+                THIS_APP->mtb_App_Set_State("status", "Showing " + String(symbol) + ".");
             } else {
-                ESP_LOGI(TAG, "JSON parse error or no data key.\n");
+                THIS_APP->mtb_App_Set_State("status", noSuchCoin ? "CoinCap has no coin called " + String(id) + "." : mtb_Http_Problem(status));
+                if(!drawn) mtb_App_Show_Message(THIS_APP, symbol, noSuchCoin ? "NOT FOUND" : status == 401 || status == 403 ? "KEY REFUSED" : "NO ANSWER YET", ORANGE);
             }
-        } else {
-            ESP_LOGI(TAG, "Error on HTTP request: %d \n", httpResponseCode);
+
+            // Until the next request, or until it is the next coin's turn
+            uint32_t asked = millis();
+            while((stay = mtb_App_Wait(THIS_APP, 250)) && millis() - asked < UPDATE_SECONDS * 1000UL)
+                if(settings.cycle && coinCount > 1 && millis() - start >= settings.seconds * 1000UL){
+                    showNext();
+                    stay = false;
+                    break;
+                }
         }
-
-        http.end();
-
-        while (cryptoDataRequestTim--> 0 && THIS_APP_IS_ACTIVE && xSemaphoreTake(changeDispCrypto_Sem, 0) != pdTRUE) delay(1);
-        if (cryptoDataRequestTim > 0) break;
+        more.mtb_Scroll_Active(STOP_SCROLL);
     }
 
-    moreCryptoData.mtb_Scroll_Active(STOP_SCROLL);
-}
-
-    // Clean up and free resources
-    xTimerDelete(cryptoChangeTimer_H, 0);
-    cryptoChangeTimer_H = NULL;
-    vSemaphoreDelete(changeDispCrypto_Sem);
-    changeDispCrypto_Sem = NULL;
-
-  mtb_Delete_This_App(THIS_APP);
-}
-
-void readCryptoSymbols(const char* filename, String coinSymbols[], int& count, const int maxSymbols){
-    
-    // Check if the file exists
-    if (!LittleFS.exists(filename)) {
-        // Create a new file if it doesn't exist
-        File file = LittleFS.open(filename, "w");
-        if (!file) {
-            ESP_LOGI(TAG, "Failed to create file.\n");
-            count = 0;
-            return;
-        }
-        file.close();
-        ESP_LOGI(TAG, "File created successfully.\n");
-        count = 0;
-        return;
-    }
-    
-    // Open the file for reading
-    File file = LittleFS.open(filename, "r");
-    if (!file) {
-        ESP_LOGI(TAG, "Failed to open file.\n");
-        count = 0;
-        return;
-    }
-    
-    // Read the entire content of the file
-    String content = file.readString();
-    file.close();
-    
-    // Parse the CSV data to extract cryptoCoin symbols
-    int start = 0;
-    count = 0;
-    content.trim();  // Remove leading and trailing whitespace
-    while (count < maxSymbols && start < content.length()) {
-        int commaIndex = content.indexOf(',', start);
-        if (commaIndex == -1) {
-            // No more commas; read until the end
-            String symbol = content.substring(start);
-            symbol.trim();
-            if (symbol.length() > 0) {
-                coinSymbols[count++] = symbol;
-            }
-            break;
-        } else {
-            String symbol = content.substring(start, commaIndex);
-            symbol.trim();
-            if (symbol.length() > 0) {
-                coinSymbols[count++] = symbol;
-            }
-            start = commaIndex + 1;
-        }
-    }
-}
-
-void buttonChangeDisplayCrypto(button_event_t button_Data){
-            switch (button_Data.type){
-            case BUTTON_RELEASED:
-            break;
-
-            case BUTTON_PRESSED:
-                if ((++cryptoIterate) < cryptoCount) currentCryptoCurrency.coinID = cryptoSymbols[cryptoIterate];
-                else currentCryptoCurrency.coinID = cryptoSymbols[cryptoIterate = 0];
-                mtb_Write_Nvs_Struct("cryptoCur", &currentCryptoCurrency, sizeof(Crypto_Stat_t));
-                xSemaphoreGive(changeDispCrypto_Sem);
-                break;
-
-            case BUTTON_PRESSED_LONG:
-            if (xTimerIsTimerActive(cryptoChangeTimer_H) == pdTRUE) xTimerStop(cryptoChangeTimer_H, 0);
-            else xTimerStart(cryptoChangeTimer_H, 0);
-            break;
-
-            case BUTTON_CLICKED:
-            //ESP_LOGI(TAG, "Button Clicked: %d Times\n",button_Data.count);
-            switch (button_Data.count){
-            case 1:
-                break;
-            case 2:
-                break;
-            case 3:
-                break;
-            default:
-                break;
-            }
-                break;
-            default:
-            break;
-			}
-}
-
-void crytoChange_TimerCallback(TimerHandle_t coinPrompt){
-    if ((++cryptoIterate) < cryptoCount){ 
-        currentCryptoCurrency.coinSymbol = cryptoSymbols[cryptoIterate];
-        currentCryptoCurrency.coinID = cryptoIDs[cryptoIterate];
-        }
-    else {
-        currentCryptoCurrency.coinSymbol = cryptoSymbols[cryptoIterate = 0];
-        currentCryptoCurrency.coinID = cryptoIDs[cryptoIterate = 0];
-        }
-    mtb_Write_Nvs_Struct("cryptoCur", &currentCryptoCurrency, sizeof(Crypto_Stat_t));
-    xSemaphoreGive(changeDispCrypto_Sem);
-}
-
-void showParticularCrypto(JsonDocument& dCommand){
-    String coinSymbol = dCommand["coinSymbol"];
-    currentCryptoCurrency.coinSymbol = coinSymbol;
-    String coinIDs = dCommand["coinID"];
-    currentCryptoCurrency.coinID = coinIDs;
-    mtb_Write_Nvs_Struct("cryptoCur", &currentCryptoCurrency, sizeof(Crypto_Stat_t));
-    xSemaphoreGive(changeDispCrypto_Sem);
-}
-
-void add_RemoveCryptoSymbol(JsonDocument& dCommand){
-    String coinSymbols = dCommand["coinSymbols"];
-    String coinIDs = dCommand["coinIDs"];
-
-    coinSymbols.replace("[", "");
-    coinSymbols.replace("]", "");
-
-    coinIDs.replace("[", "");
-    coinIDs.replace("]", "");
-
-    // ESP_LOGI(TAG, "The Selected crypto Symbols are: %s\n", coinSymbols.c_str());
-    // ESP_LOGI(TAG, "The Selected crypto IDs are: %s\n", coinIDs.c_str());
-
-    File file = LittleFS.open(cryptoSymbolsFilePath, "w");
-        if (file) {
-            file.print(coinSymbols);
-            file.close();
-            ESP_LOGI(TAG, "Default crypto symbols written to file.\n");
-
-            // Read the symbols again after writing defaults
-            readCryptoSymbols(cryptoSymbolsFilePath, cryptoSymbols, cryptoCount, MAX_COINS);
-            ESP_LOGI(TAG, "After writing defaults, found %d cryptoCoin symbols:\n", cryptoCount);
-            for (int i = 0; i < cryptoCount; i++) {
-                ESP_LOGI(TAG, "%s\n", cryptoSymbols[i].c_str());
-            }
-        } else {
-            ESP_LOGI(TAG, "Failed to write default symbols to file.\n");
-            readCryptoSymbols(cryptoSymbolsFilePath, cryptoSymbols, cryptoCount, MAX_COINS);
-        }
-
-    File file2 = LittleFS.open(cryptoIDsFilePath, "w");
-        if (file2) {
-            file2.print(coinIDs);
-            file2.close();
-            ESP_LOGI(TAG, "Default crypto IDs written to file.\n");
-
-            // Read the symbols again after writing defaults
-            readCryptoSymbols(cryptoIDsFilePath, cryptoIDs, cryptoCount, MAX_COINS);
-            ESP_LOGI(TAG, "After writing defaults, found %d cryptoCoin IDs:\n", cryptoCount);
-            for (int i = 0; i < cryptoCount; i++) {
-                ESP_LOGI(TAG, "%s\n", cryptoIDs[i].c_str());
-            }
-        } else {
-            ESP_LOGI(TAG, "Failed to write default coinIDs to file.\n");
-            readCryptoSymbols(cryptoIDsFilePath, cryptoIDs, cryptoCount, MAX_COINS);
-        }
-    
-    //xSemaphoreGive(changeDispCrypto_Sem);
-}
-
-void setCryptoChangeInterval(JsonDocument& dCommand){
-    uint8_t setCycle = dCommand["cycleCoins"];
-    int16_t dInterval = dCommand["dInterval"];
-
-    if(setCycle == pdTRUE && xTimerIsTimerActive(cryptoChangeTimer_H) == pdFALSE){
-        currentCryptoCurrency.cryptoChangeInterval = dInterval;
-        xTimerStart(cryptoChangeTimer_H, 0);
-    } else if (setCycle == pdFALSE && xTimerIsTimerActive(cryptoChangeTimer_H) == pdTRUE){
-        currentCryptoCurrency.cryptoChangeInterval = dInterval;
-        xTimerStop(cryptoChangeTimer_H, 0);
-    } else if (setCycle == pdTRUE && xTimerIsTimerActive(cryptoChangeTimer_H) == pdTRUE && dInterval != currentCryptoCurrency.cryptoChangeInterval){
-        currentCryptoCurrency.cryptoChangeInterval = dInterval;
-        xTimerStop(cryptoChangeTimer_H, 0);
-        xTimerChangePeriod(cryptoChangeTimer_H, pdMS_TO_TICKS(dInterval * 1000), 0);
-        xTimerStart(cryptoChangeTimer_H, 0);
-    }
-    mtb_Write_Nvs_Struct("cryptoCur", &currentCryptoCurrency, sizeof(Crypto_Stat_t));
-}
-
-void setCrytoAPI_key(JsonDocument& dCommand){
-    strcpy(currentCryptoCurrency.apiToken, (const char*) dCommand["api_key"]);
-    mtb_Write_Nvs_Struct("cryptoCur", &currentCryptoCurrency, sizeof(Crypto_Stat_t));
+    mtb_Delete_This_App(THIS_APP);
 }

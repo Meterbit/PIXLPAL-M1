@@ -1,415 +1,209 @@
+#include <Arduino.h>
+#include <LittleFS.h>
 #include "mtb_engine.h"
-#include <HTTPClient.h>
+#include "mtb_graphics.h"
 #include "mtb_github.h"
 #include "mtb_text_scroll.h"
-#include <time.h>
-#include <FS.h>
-#include <LittleFS.h>
+#include "mtb_app_tools.h"
 #include "my_secret_keys.h"
+#include "finnhub_ui.h"
 
-static const char TAG[] = "FINNHUB_STATS";
+#define MAX_STOCKS 30
+#define SYMBOL_LENGTH 16
+#define UPDATE_SECONDS 15           // How often the price is asked for. A free key allows 60 requests a minute.
 
-#define MAX_STOCKS 100
-
-struct Stocks_Stat_t {
-  String stockID;
-  String currency;
-  char stockFilePath[50];
-  char apiToken[100] = {0};
-  uint8_t stock_No;
-  int16_t stockChangeInterval;
+struct Stocks_Settings_t {
+    char symbol[SYMBOL_LENGTH];     // The one shown first
+    char key[100];
+    bool cycle;
+    uint16_t seconds;               // Time for each stock while they change by themselves
 };
 
+EXT_RAM_BSS_ATTR static Stocks_Settings_t settings;
+EXT_RAM_BSS_ATTR static char stocks[MAX_STOCKS][SYMBOL_LENGTH];
+EXT_RAM_BSS_ATTR static char shown[SYMBOL_LENGTH];
+static uint8_t stockCount = 0;
+static const char listPath[] = "/stocks/dStocks.csv";
 
-EXT_RAM_BSS_ATTR Stocks_Stat_t currentStocks;
-
-EXT_RAM_BSS_ATTR SemaphoreHandle_t changeDispStock_Sem = NULL;
-EXT_RAM_BSS_ATTR TimerHandle_t stockChangeTimer_H = NULL;
 EXT_RAM_BSS_ATTR TaskHandle_t finhubStats_Task_H = NULL;
-
-int8_t stockIterate = 0;
-EXT_RAM_BSS_ATTR String stockSymbols[MAX_STOCKS];
-int stockCount = 0;
-static const char stockSymbolsFilePath[] = "/stocks/dStocks.csv";
-
 void finhubStats_App_Task(void *);
-void readStockSymbols(const char *filename, String stockSymbols[], int &count, const int maxSymbols);
-
-void buttonChangeDisplayStock(button_event_t button_Data);
-void stockChange_TimerCallback(TimerHandle_t);
-
-void showParticularStock(JsonDocument&);
-void add_RemoveStockSymbol(JsonDocument&);
-void setStockChangeInterval(JsonDocument&);
-void saveAPI_key(JsonDocument&);
 
 EXT_RAM_BSS_ATTR Mtb_Applications_StatusBar *finnhub_Stats_App;
 Mtb_Applications* finnhub_Stats_App_GetInstance() {
     if (!finnhub_Stats_App) finnhub_Stats_App = new Mtb_Applications_StatusBar(finhubStats_App_Task, &finhubStats_Task_H, "Finnhub Stats", {4,0}, 6144);
     return finnhub_Stats_App;
 }
+MTB_REGISTER_APP_WITH_UI(finnhub_Stats_App, 4, 0, manifest, ui_api, ui_data)
 
-MTB_REGISTER_APP(finnhub_Stats_App, 4, 0)
+//****************************************************************************************
+static void showSettingsOnPage() {
+    JsonDocument list;
+    list.to<JsonArray>();
+    for(int i = 0; i < stockCount; i++) list.add(String(stocks[i]));
+    finnhub_Stats_App->mtb_App_Set_State("list", list);
+    finnhub_Stats_App->mtb_App_Set_State("cycle", settings.cycle);
+    finnhub_Stats_App->mtb_App_Set_State("seconds", settings.seconds);
+    finnhub_Stats_App->mtb_App_Set_State("hasKey", mtb_Key_Is_Set(settings.key));      // Never send a key back to the page
+}
+
+static void saveSettings() {
+    mtb_Write_Nvs_Struct("stocksSet", &settings, sizeof(settings));
+    showSettingsOnPage();
+}
+
+// Symbols become part of a web address and of a file name
+static bool copySymbol(char* symbol, const char* text) {
+    size_t length = 0;
+    for(; *text && length + 1 < SYMBOL_LENGTH; text++) if(isalnum((uint8_t)*text) || *text == '.' || *text == '-') symbol[length++] = toupper((uint8_t)*text);
+    symbol[length] = 0;
+    return length > 0;
+}
+
+static void showNext() {
+    if(!stockCount) return;
+    int index = 0;
+    while(index < stockCount && strcmp(stocks[index], shown) != 0) index++;
+    strcpy(shown, stocks[index + 1 < stockCount ? index + 1 : 0]);
+}
+
+static void showStock(JsonDocument& command) {                  // app_command 0
+    char symbol[SYMBOL_LENGTH];
+    if(!copySymbol(symbol, command["symbol"] | "")) return;
+    strcpy(shown, symbol);
+    strcpy(settings.symbol, symbol);
+    saveSettings();
+    finnhub_Stats_App->elementRefresh = true;
+}
+
+static void setList(JsonDocument& command) {                    // app_command 1
+    uint8_t count = 0;
+    for(JsonVariant symbol : command["list"].as<JsonArray>()) if(count < MAX_STOCKS && copySymbol(stocks[count], symbol | "")) count++;
+    stockCount = count;
+    mtb_Save_List(listPath, stocks[0], SYMBOL_LENGTH, stockCount);
+    showSettingsOnPage();
+}
+
+static void setCycle(JsonDocument& command) {                   // app_command 2
+    settings.cycle = command["cycle"] | false;
+    saveSettings();
+}
+
+static void setSeconds(JsonDocument& command) {                 // app_command 3
+    settings.seconds = constrain(command["seconds"] | 30, 10, 300);
+    saveSettings();
+}
+
+static void setKey(JsonDocument& command) {                     // app_command 4
+    mtb_Copy_Key(settings.key, sizeof(settings.key), command["key"] | "");
+    saveSettings();
+    finnhub_Stats_App->elementRefresh = true;
+}
+
+static void onButton(button_event_t button_Data) {
+    if(button_Data.type == BUTTON_PRESSED){
+        showNext();
+        finnhub_Stats_App->elementRefresh = true;
+    } else if(button_Data.type == BUTTON_PRESSED_LONG){
+        settings.cycle = !settings.cycle;
+        saveSettings();
+    }
+}
+
+//****************************************************************************************
+static void drawStock(JsonDocument& doc, const char* symbol, Mtb_ScrollText_t& more) {
+    double difference = doc["d"] | 0.0, percent = doc["dp"] | 0.0;
+    uint16_t differenceColor = difference < 0 ? RED : GREEN, percentColor = percent < 0 ? ORANGE : YELLOW_GREEN;
+    struct { const char* tag; String value; uint16_t color; } rows[] = {
+        {"STK:", symbol, CYAN},
+        {"PRC:", String((double)(doc["c"] | 0.0)), YELLOW},
+        {"G/L:", String(percent) + "%", percentColor},
+        {"DPR:", String(difference), differenceColor}
+    };
+    for(int i = 0; i < 4; i++){
+        Mtb_FixedText_t tag(40, 13 + i * 10, Terminal6x8, rows[i].color), value(67, 13 + i * 10, Terminal6x8, rows[i].color);
+        mtb_Panel_Fill_Rect(67, 13 + i * 10, i == 1 || i == 2 ? 102 : 127, 20 + i * 10, BLACK);
+        tag.mtb_Write_String(rows[i].tag);
+        value.mtb_Write_String(rows[i].value);
+    }
+    if(difference < 0) mtb_Draw_Local_Png({"/gain_lose/lose.png", 104, 20, 1});
+    else mtb_Draw_Local_Png({"/gain_lose/gain.png", 104, 20, 1});
+
+    if(more.mtb_Scroll_Active()) return;
+    more.mtb_Scroll_This_Text("HIGH: " + String((double)(doc["h"] | 0.0)), GREEN);
+    more.mtb_Scroll_This_Text("LOW: " + String((double)(doc["l"] | 0.0)), YELLOW);
+    more.mtb_Scroll_This_Text("OPEN: " + String((double)(doc["o"] | 0.0)), GREEN_CYAN);
+    more.mtb_Scroll_This_Text("LAST CLOSE: " + String((double)(doc["pc"] | 0.0)), ORANGE);
+    more.mtb_Scroll_This_Text("TIME: " + mtb_Unix_Time_To_Readable(doc["t"] | 0), YELLOW);
+}
 
 void finhubStats_App_Task(void* dApplication){
     Mtb_Applications *THIS_APP = (Mtb_Applications *)dApplication;
-    THIS_APP->mtb_App_Set_EC11_Cb_Fns(buttonChangeDisplayStock, mtb_Brightness_Control);
-    THIS_APP->mtb_App_Set_Ble_Comm_Fns(showParticularStock, add_RemoveStockSymbol, setStockChangeInterval, saveAPI_key);
-    THIS_APP->mtb_App_Init();
-    //************************************************************************************ */
-    // Default Stock
-    currentStocks = (Stocks_Stat_t){
-            "AAPL",
-            "USD",
-            "/stocks/stocksIcon_1.png",
-            "get free key @ finnhub.io/register",
-            1,
-            30
-        };
-        
-    mtb_Read_Nvs_Struct("stocksStat", &currentStocks, sizeof(Stocks_Stat_t));
 
-    time_t present = 0;
-    if(changeDispStock_Sem == NULL) changeDispStock_Sem = xSemaphoreCreateBinary();
-    if(stockChangeTimer_H == NULL) stockChangeTimer_H = xTimerCreate("stockChange Timer", pdMS_TO_TICKS(currentStocks.stockChangeInterval > 0 ? (currentStocks.stockChangeInterval * 1000) : (30 * 1000)), true, NULL, stockChange_TimerCallback);
+    settings = (Stocks_Settings_t){"AAPL", "", true, 30};
+    mtb_Read_Nvs_Struct("stocksSet", &settings, sizeof(settings));
+    stockCount = mtb_Load_List(listPath, stocks[0], SYMBOL_LENGTH, MAX_STOCKS);
+    if(!stockCount) for(const char* symbol : {"AAPL", "NVDA", "AMZN", "TSLA", "MSFT", "GOOG"}) strcpy(stocks[stockCount++], symbol);
+    strcpy(shown, settings.symbol);
+    showSettingsOnPage();
+
+    THIS_APP->mtb_App_Set_EC11_Cb_Fns(onButton, mtb_Brightness_Control);
+    THIS_APP->mtb_App_Set_Command_Fns(showStock, setList, setCycle, setSeconds, setKey);
+    THIS_APP->mtb_App_Init();
+
+    Mtb_ScrollText_t more(0, 55, 128, Terminal6x8, WHITE, 20, 1);
     JsonDocument doc;
 
-    Mtb_FixedText_t stockID_tag(40, 13, Terminal6x8, CYAN);
-    Mtb_FixedText_t current_price_tag(40, 23, Terminal6x8, YELLOW);
-    Mtb_FixedText_t priceChangePercent_tag(40, 33, Terminal6x8, YELLOW_GREEN);    
-    Mtb_FixedText_t cPrice_diff_tag(40, 43, Terminal6x8, GREEN);
-    Mtb_ScrollText_t moreStockData (0, 55, 128, Terminal6x8, WHITE, 20, 1);
+    while(THIS_APP_IS_ACTIVE == pdTRUE){
+        THIS_APP->elementRefresh = false;
+        char symbol[SYMBOL_LENGTH];
+        strlcpy(symbol, shown, sizeof(symbol));
 
-    stockID_tag.mtb_Write_String("STK:");
-    current_price_tag.mtb_Write_String("PRC:");
-    cPrice_diff_tag.mtb_Write_String("DPR:");
-    priceChangePercent_tag.mtb_Write_String("G/L:");
-
-    Mtb_FixedText_t stockID_txt(67, 13, Terminal6x8, CYAN);
-    Mtb_FixedText_t current_price_txt(67, 23, Terminal6x8, YELLOW);
-    Mtb_FixedText_t priceChangePercent_txt(67, 33, Terminal6x8, YELLOW_GREEN);    
-    Mtb_FixedText_t cPrice_diff_txt(67, 43, Terminal6x8, GREEN);
-//##############################################################################################################
-
-    // Read stock symbols from the CSV file
-    readStockSymbols(stockSymbolsFilePath, stockSymbols, stockCount, MAX_STOCKS);
-    strcpy(currentStocks.apiToken, finnhubApiKey);
-    // ESP_LOGI(TAG, "Found %d stock symbols:\n", stockCount);
-    // for (int i = 0; i < stockCount; i++) {
-    //     ESP_LOGI(TAG, "%s\n",stockSymbols[i].c_str());
-    // }
-    // If no symbols are found, write default symbols to the file
-    if (stockCount == 0) {
-        File file = LittleFS.open(stockSymbolsFilePath, "w");
-        if (file) {
-            String defaultSymbols = "AAPL,NVDA,AMZN,TSLA,MSFT,GOOG";
-            file.print(defaultSymbols);
-            file.close();
-            ESP_LOGI(TAG, "Default stock symbols written to file.\n");
-
-            // Read the symbols again after writing defaults
-            readStockSymbols(stockSymbolsFilePath, stockSymbols, stockCount, MAX_STOCKS);
-            ESP_LOGI(TAG, "After writing defaults, found %d stock symbols:\n", stockCount);
-            for (int i = 0; i < stockCount; i++) {
-                ESP_LOGI(TAG, "%s\n",stockSymbols[i].c_str());
-            }
-        } else {
-            ESP_LOGI(TAG, "Failed to write default symbols to file.\n");
+        const char* key = mtb_Choose_Key(settings.key, finnhubApiKey);
+        if(!key[0]){
+            mtb_App_Show_Message(THIS_APP, "FINNHUB NEEDS A KEY", "ADD IT ON WEB PAGE");
+            THIS_APP->mtb_App_Set_State("status", "Add a Finnhub key below to start.");
+            mtb_App_Wait(THIS_APP, MTB_WAIT_FOR_CHANGE);
+            continue;
         }
-    } 
-    
-    if(currentStocks.stockChangeInterval > 1) xTimerStart(stockChangeTimer_H, 0);
-//##############################################################################################################
-char apiUrl[1000]; // Adjust size as needed
-Mtb_LocalImage_t stockIconImg;
-static HTTPClient http;
+        mtb_App_Show_Message(THIS_APP, symbol);
+        if(!mtb_App_Wait_For_Internet(THIS_APP)) continue;
 
-while (THIS_APP_IS_ACTIVE == pdTRUE){
-    snprintf(apiUrl, sizeof(apiUrl), "https://finnhub.io/api/v1/quote?symbol=%s&token=%s", currentStocks.stockID.c_str(), currentStocks.apiToken);
-    //ESP_LOGI(TAG, "OUR FINAL URL IS: %s \n", apiUrl);
+        Mtb_LocalImage_t icon;
+        snprintf(icon.imagePath, sizeof(icon.imagePath), "/stocks/%s.png", symbol);
+        icon.xAxis = 5; icon.yAxis = 18; icon.scale = 2;
+        if(!LittleFS.exists(icon.imagePath)) mtb_Download_Github_File_To_SPIFFS("stocks_Icons/_" + String(symbol) + ".png", icon.imagePath);
+        char url[250];
+        snprintf(url, sizeof(url), "https://finnhub.io/api/v1/quote?symbol=%s&token=%s", symbol, key);
 
-    while ((Mtb_Applications::internetConnectStatus != true) && (THIS_APP_IS_ACTIVE == pdTRUE)) delay(1000);
-    snprintf(stockIconImg.imagePath, sizeof(stockIconImg.imagePath), "/stocks/%s.png", currentStocks.stockID.c_str());
-    stockIconImg.xAxis = 5; stockIconImg.yAxis = 18; stockIconImg.scale = 2;
-    if (!LittleFS.exists(stockIconImg.imagePath)) {
-        mtb_Download_Github_File_To_SPIFFS("stocks_Icons/_" + currentStocks.stockID + ".png", String(stockIconImg.imagePath));
-    }
-        
-    if (http.connected()) { http.end(); } // Cleanup before starting a new request
-    //************************************************************************************** */
-    while (THIS_APP_IS_ACTIVE == pdTRUE){
-        int16_t stockDataRequestTim = 500;
-        http.begin(apiUrl); // Edit your key here
-        int httpCode = http.GET();
-        if (httpCode > 0){
-            String payload = http.getString();
-            //ESP_LOGI(TAG, "\n\n Payload: %s \n\n", payload.c_str());
-
-            DeserializationError error = deserializeJson(doc, payload);
-            if (error) {
-                ESP_LOGI(TAG, "deserializeJson() failed: %s\n", error.c_str());
-                continue; // Skip the rest of the loop iteration if deserialization fails
+        uint32_t start = millis();
+        bool drawn = false, stay = true;
+        while(stay){
+            int status = mtb_Get_Json(url, doc);
+            bool known = status == 200 && (doc["t"] | 0) != 0;      // An unknown symbol gets only zeros
+            if(known){
+                if(!drawn){
+                    mtb_Panel_Fill_Rect(0, 10, 127, 63, BLACK);
+                    if(LittleFS.exists(icon.imagePath)) mtb_Draw_Local_Png(icon);
+                }
+                drawn = true;
+                drawStock(doc, symbol, more);
+                THIS_APP->mtb_App_Set_State("status", "Showing " + String(symbol) + ".");
+            } else {
+                THIS_APP->mtb_App_Set_State("status", status == 200 ? "Finnhub has no price for " + String(symbol) + "." : mtb_Http_Problem(status));
+                if(!drawn) mtb_App_Show_Message(THIS_APP, symbol, status == 200 ? "NOT FOUND" : status == 401 || status == 403 ? "KEY REFUSED" : "NO ANSWER YET", ORANGE);
             }
 
-            // Extract values
-            double current_price = doc["c"]; // 63507
-            double price_Diff = doc["d"];    // 1254571864931
-            double price_change_percentage_24h = doc["dp"];
-            present = doc["t"];
-            // time(&present);
-
-            double high24 = doc["h"];
-            double low24 = doc["l"];
-            double openPrice24 = doc["o"];
-            double previouClosePrice24 = doc["pc"];
-
-            mtb_Draw_Local_Png(stockIconImg);
-
-            stockID_txt.mtb_Write_String(currentStocks.stockID);
-            current_price_txt.mtb_Write_String(String(current_price));
-            cPrice_diff_tag.mtb_Write_Colored_String("DPR:", price_Diff < 0 ? RED : GREEN);
-            cPrice_diff_txt.mtb_Write_Colored_String(String(price_Diff), price_Diff < 0 ? RED : GREEN);
-            priceChangePercent_tag.mtb_Write_Colored_String("G/L:", price_change_percentage_24h < 0 ? ORANGE : YELLOW_GREEN);
-            priceChangePercent_txt.mtb_Write_Colored_String(String(price_change_percentage_24h) + "%", price_change_percentage_24h < 0 ? ORANGE : YELLOW_GREEN);
-
-            if(price_Diff < 0) mtb_Draw_Local_Png({"/gain_lose/lose.png", 104, 20, 1});     // REVISIT -> CHECK FREQUENCY OF IMAGE DRAWING
-            else mtb_Draw_Local_Png({"/gain_lose/gain.png", 104, 20, 1});                   // REVISIT -> CHECK FREQUENCY OF IMAGE DRAWING
-
-            moreStockData.mtb_Scroll_This_Text("CURR: " + currentStocks.currency, CYAN);
-            moreStockData.mtb_Scroll_This_Text("HIGH: " + String(high24), GREEN);
-            moreStockData.mtb_Scroll_This_Text("LOW: " + String(low24), YELLOW);
-            moreStockData.mtb_Scroll_This_Text("OPEN: " + String(openPrice24), GREEN_CYAN);
-            moreStockData.mtb_Scroll_This_Text("PCPR: " + String(previouClosePrice24), ORANGE);
-            moreStockData.mtb_Scroll_This_Text("TIME: " + mtb_Unix_Time_To_Readable(present), YELLOW);
-
-    } else {
-        ESP_LOGI(TAG, "Error on HTTP request: %d \n", httpCode);
-    }
-        // Close the connection
-        http.end();
-
-        while(stockDataRequestTim-->0  && THIS_APP_IS_ACTIVE && xSemaphoreTake(changeDispStock_Sem, 0) != pdTRUE) delay(10);
-        if(stockDataRequestTim > 0) break;
-    }
-        moreStockData.mtb_Scroll_Active(STOP_SCROLL);
-}
-
-    // Clean up and free resources
-    xTimerDelete(stockChangeTimer_H, 0);
-    stockChangeTimer_H = NULL;
-    vSemaphoreDelete(changeDispStock_Sem);
-    changeDispStock_Sem = NULL;
-
-  mtb_Delete_This_App(THIS_APP);
-}
-//##############################################################################################################
-
-// Streaming CSV reader: avoids readString()/substring(), minimizes heap churn.
-void readStockSymbols(const char* filename, String stockSymbols[], int& count, const int maxSymbols)
-{
-    count = 0;
-
-    // Ensure parent directories exist (uses Arduino LittleFS helpers below)
-    if (!mtb_Prepare_Flash_File_Path(filename)) {
-        ESP_LOGI(TAG, "Path prep failed");
-        return;
-    }
-
-    // Create file if it doesn't exist (empty file → 0 symbols)
-    if (!LittleFS.exists(filename)) {
-        File nf = LittleFS.open(filename, "w");
-        if (nf) nf.close();
-        return;
-    }
-
-    File f = LittleFS.open(filename, "r");
-    if (!f) return;
-
-    String token;             // reuse one buffer (kept small by frequent trims)
-    token.reserve(32);        // pre-reserve to reduce reallocs
-
-    while (count < maxSymbols && f.available()) {
-        int c = f.read();
-        if (c == ',' || c == '\n' || c == '\r' || c < 0) {
-            token.trim();
-            if (token.length()) stockSymbols[count++] = token;
-            token = ""; // reuse buffer
-        } else {
-            token += (char)c;
+            // Until the next request, or until it is the next stock's turn
+            uint32_t asked = millis();
+            while((stay = mtb_App_Wait(THIS_APP, 250)) && millis() - asked < UPDATE_SECONDS * 1000UL)
+                if(settings.cycle && stockCount > 1 && millis() - start >= settings.seconds * 1000UL){
+                    showNext();
+                    stay = false;
+                    break;
+                }
         }
+        more.mtb_Scroll_Active(STOP_SCROLL);
     }
 
-    // last token if file didn't end with comma/newline
-    token.trim();
-    if (count < maxSymbols && token.length()) stockSymbols[count++] = token;
-
-    f.close();
+    mtb_Delete_This_App(THIS_APP);
 }
-
-void buttonChangeDisplayStock(button_event_t button_Data){
-            switch (button_Data.type){
-            case BUTTON_RELEASED:
-            break;
-
-            case BUTTON_PRESSED:
-                if ((++stockIterate) < stockCount) currentStocks.stockID = stockSymbols[stockIterate];
-                else currentStocks.stockID = stockSymbols[stockIterate = 0];
-                mtb_Write_Nvs_Struct("stocksStat", &currentStocks, sizeof(Stocks_Stat_t));
-                xSemaphoreGive(changeDispStock_Sem);
-                break;
-
-            case BUTTON_PRESSED_LONG:
-            if (xTimerIsTimerActive(stockChangeTimer_H) == pdTRUE) xTimerStop(stockChangeTimer_H, 0);
-            else xTimerStart(stockChangeTimer_H, 0);
-            break;
-
-            case BUTTON_CLICKED:
-            //ESP_LOGI(TAG, "Button Clicked: %d Times\n",button_Data.count);
-            switch (button_Data.count){
-            case 1:
-                break;
-            case 2:
-                break;
-            case 3:
-                break;
-            default:
-                break;
-            }
-                break;
-            default:
-            break;
-			}
-}
-
-void stockChange_TimerCallback(TimerHandle_t stockPrompt){
-    if ((++stockIterate) < stockCount) currentStocks.stockID = stockSymbols[stockIterate];
-    else currentStocks.stockID = stockSymbols[stockIterate = 0];
-    mtb_Write_Nvs_Struct("stocksStat", &currentStocks, sizeof(Stocks_Stat_t));
-    xSemaphoreGive(changeDispStock_Sem);
-}
-
-void showParticularStock(JsonDocument& dCommand){
-    const char *stockSymbol = dCommand["stkSymbol"];
-    currentStocks.stockID = String(stockSymbol);
-    mtb_Write_Nvs_Struct("stocksStat", &currentStocks, sizeof(Stocks_Stat_t));
-    xSemaphoreGive(changeDispStock_Sem);
-}
-
-void add_RemoveStockSymbol(JsonDocument& dCommand){
-    String stockSymbol = dCommand["stkList"];
-    // if(actionCmd) addStockSymbol(stockSymbolsFilePath, String(stockSymbol));
-    // else removeStockSymbol(stockSymbolsFilePath, String(stockSymbol));
-
-    stockSymbol.replace("[", "");
-    stockSymbol.replace("]", "");
-
-    ESP_LOGI(TAG, "The Selected stocks are: %s\n", stockSymbol.c_str());
-
-    File file = LittleFS.open("/stocks/dStocks.csv", "w");
-        if (file) {
-            file.print(stockSymbol);
-            file.close();
-            ESP_LOGI(TAG, "Default stock symbols written to file.\n");
-
-            // Read the symbols again after writing defaults
-            readStockSymbols(stockSymbolsFilePath, stockSymbols, stockCount, MAX_STOCKS);
-            ESP_LOGI(TAG, "After writing defaults, found %d stock symbols:\n", stockCount);
-            for (int i = 0; i < stockCount; i++) {
-                ESP_LOGI(TAG, "%s\n",stockSymbols[i].c_str());
-            }
-        } else {
-            ESP_LOGI(TAG, "Failed to write default symbols to file.\n");
-            readStockSymbols(stockSymbolsFilePath, stockSymbols, stockCount, MAX_STOCKS);
-        }
-
-    
-    // xSemaphoreGive(changeDispStock_Sem);
-}
-
-void setStockChangeInterval(JsonDocument& dCommand){
-    uint8_t setCycle = dCommand["cycleStocks"];
-    int16_t dInterval = dCommand["dInterval"];
-
-    if(setCycle == pdTRUE && xTimerIsTimerActive(stockChangeTimer_H) == pdFALSE){
-        currentStocks.stockChangeInterval = dInterval;
-        xTimerStart(stockChangeTimer_H, 0);
-    } else if (setCycle == pdFALSE && xTimerIsTimerActive(stockChangeTimer_H) == pdTRUE){
-        currentStocks.stockChangeInterval = dInterval;
-        xTimerStop(stockChangeTimer_H, 0);
-    } else if (setCycle == pdTRUE && xTimerIsTimerActive(stockChangeTimer_H) == pdTRUE && dInterval != currentStocks.stockChangeInterval){
-        currentStocks.stockChangeInterval = dInterval;
-        xTimerStop(stockChangeTimer_H, 0);
-        xTimerChangePeriod(stockChangeTimer_H, pdMS_TO_TICKS(dInterval * 1000), 0);
-        xTimerStart(stockChangeTimer_H, 0);
-    }
-    mtb_Write_Nvs_Struct("stocksStat", &currentStocks, sizeof(Stocks_Stat_t));
-}
-
-void saveAPI_key(JsonDocument& dCommand){
-    String userAPI_Key = dCommand["api_key"];
-    strcpy(currentStocks.apiToken, userAPI_Key.c_str());
-    mtb_Write_Nvs_Struct("stocksStat", &currentStocks, sizeof(Stocks_Stat_t));
-}
-
-
-
-// void readStockSymbols(const char* filename, String stockSymbols[], int& count, const int maxSymbols){
-    
-//     if (mtb_Prepare_Flash_File_Path(filename)){
-//         ESP_LOGI(TAG, "File path prepared successfully: %s\n", filename);
-//     } else {
-//         ESP_LOGI(TAG, "Failed to prepare file path.\n");
-//         count = 0;
-//         return;
-//     }
-//     // Check if the file exists
-//     if (!LittleFS.exists(filename)) {
-//         // Create a new file if it doesn't exist
-//         File file = LittleFS.open(filename, "w");
-//         if (!file) {
-//             ESP_LOGI(TAG, "Failed to create file.\n");
-//             count = 0;
-//             return;
-//         }
-//         file.close();
-//         ESP_LOGI(TAG, "File created successfully.\n");
-//         count = 0;
-//         return;
-//     }
-    
-//     // Open the file for reading
-//     File file = LittleFS.open(filename, "r");
-//     if (!file) {
-//         ESP_LOGI(TAG, "Failed to open file.\n");
-//         count = 0;
-//         return;
-//     }
-    
-//     // Read the entire content of the file
-//     String content = file.readString();
-//     file.close();
-    
-//     // Parse the CSV data to extract stock symbols
-//     int start = 0;
-//     count = 0;
-//     content.trim();  // Remove leading and trailing whitespace
-//     while (count < maxSymbols && start < content.length()) {
-//         int commaIndex = content.indexOf(',', start);
-//         if (commaIndex == -1) {
-//             // No more commas; read until the end
-//             String symbol = content.substring(start);
-//             symbol.trim();
-//             if (symbol.length() > 0) {
-//                 stockSymbols[count++] = symbol;
-//             }
-//             break;
-//         } else {
-//             String symbol = content.substring(start, commaIndex);
-//             symbol.trim();
-//             if (symbol.length() > 0) {
-//                 stockSymbols[count++] = symbol;
-//             }
-//             start = commaIndex + 1;
-//         }
-//     }
-// }

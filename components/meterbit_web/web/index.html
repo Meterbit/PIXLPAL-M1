@@ -555,7 +555,7 @@ const widgets = {
       if (secret) input.placeholder = (value ? json.filledHint : json.emptyHint) || "";    // The value of a secret is never shown
       else if (!edited) input.value = value;
     };
-    const form = make("form", {}, make("label", { htmlFor: id }, json.title || ""), make("div", { className: "row" }, input, make("button", {}, "Save")));
+    const form = make("form", {}, make("label", { htmlFor: id }, json.title || ""), make("div", { className: "row" }, input, make("button", {}, json.buttonLabel || "Save")));
     form.onsubmit = async event => {
       event.preventDefault();
       if (!await sendOne(widget, input.value)) return;
@@ -603,11 +603,30 @@ const widgets = {
         let picked = [...chosen];
         const save = make("button", { type: "button", className: "main" }, "Save"), cancel = make("button", { type: "button", onclick: close }, "Cancel");
         save.onclick = async () => { if (await sendOne(widget, picked)) { chosen = picked; draw(); close(); } };
-        editor.replaceChildren(...items.map(item => {
+        const tick = item => {
           const input = make("input", { type: "checkbox", checked: picked.includes(item.value) });
-          input.onchange = () => { picked = input.checked ? [...picked, item.value] : picked.filter(value => value !== item.value); };
+          input.onchange = () => {
+            if (input.checked && json.maxItems && picked.length >= json.maxItems) { input.checked = false; toast(`Choose at most ${json.maxItems}.`); return; }
+            picked = input.checked ? [...picked, item.value] : picked.filter(value => value !== item.value);
+          };
           return make("label", { className: "check" }, input, item.name);
-        }), make("div", { className: "row" }, save, cancel));
+        };
+        const others = chosen.filter(value => !items.some(item => item.value === value)).map(value => ({ name: String(value), value }));
+        const ticks = make("div", {}, ...[...items, ...others].map(tick)), rows = [ticks];
+        if (json.allowOther) {                 // A value that the app's data does not list
+          const other = make("input", { type: "text", placeholder: json.allowOther, ariaLabel: json.allowOther, maxLength: 60, autocomplete: "off", spellcheck: false });
+          const add = () => {
+            const value = other.value.trim();
+            if (!value || picked.includes(value)) return;
+            if (json.maxItems && picked.length >= json.maxItems) { toast(`Choose at most ${json.maxItems}.`); return; }
+            picked = [...picked, value];
+            ticks.append(tick({ name: value, value }));
+            other.value = "";
+          };
+          other.onkeydown = event => { if (event.key === "Enter") { event.preventDefault(); add(); } };
+          rows.push(make("div", { className: "row", style: "margin-bottom:.6rem" }, other, make("button", { type: "button", onclick: add }, "Add")));
+        }
+        editor.replaceChildren(...rows, make("div", { className: "row" }, save, cancel));
         editor.hidden = false;
         toggle.hidden = true;
       };

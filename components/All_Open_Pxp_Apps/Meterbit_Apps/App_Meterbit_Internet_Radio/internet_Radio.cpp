@@ -1,28 +1,12 @@
-
-#include <stdio.h>
-#include <stdlib.h>
-#include <dirent.h>
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
-#include <freertos/event_groups.h>
-#include "driver/gpio.h"
-#include "esp_log.h"
-#include "sdkconfig.h"
-
-#include "Arduino.h"
-#include "mtb_littleFs.h"
-#include <time.h>
-#include "mtb_ntp.h"
+#include <Arduino.h>
+#include "mtb_engine.h"
+#include "mtb_graphics.h"
 #include "mtb_text_scroll.h"
 #include "mtb_audio.h"
-#include "mtb_engine.h"
-#include "esp_heap_caps.h"
-#include <HTTPClient.h>
+#include "mtb_app_tools.h"
+#include "internetRadio_ui.h"
 
 static const char TAG[] = "INTERNET_RADIO";
-
-EXT_RAM_BSS_ATTR TaskHandle_t internet_Radio_Task_H = NULL;
-void internetRadio_App_Task(void *dApplication);
 
 struct RadioStation_t {
   char stationName[100];
@@ -30,365 +14,121 @@ struct RadioStation_t {
   int serialNumber;
 };
 
-// Default RadioStation
-EXT_RAM_BSS_ATTR RadioStation_t currentRadioStation;
+EXT_RAM_BSS_ATTR static RadioStation_t currentRadioStation;
 
-//static const char favouriteRadioStationsFilePath[] = "/radioStations/favSta.csv";
-//String posterCurrentStation = "/radioStations/currentPoster.png";
-//************************************************************* */
-void selectRadioStations(JsonDocument&); // This function is called from the App to select a radio station.
-void playRadioStationLink(JsonDocument&);
-void volumeControl(JsonDocument&);
-void updateSavedStations(JsonDocument&);
-//*********************************************************** */
-//void station_Poster_Download_Task(void *);
-void intRadioButtonControl(button_event_t);
-//String getStationInfoAsJson(int);
-//int searchStationInFavorites(const String&);
-//bool decodeSaveBase64(String &base64Image, String &fileName);
-//void station_Poster_Download(void);
+EXT_RAM_BSS_ATTR TaskHandle_t internet_Radio_Task_H = NULL;
+void internetRadio_App_Task(void *dApplication);
 
 EXT_RAM_BSS_ATTR Mtb_Applications_StatusBar *internetRadio_App;
 Mtb_Applications* internetRadio_App_GetInstance() {
     if (!internetRadio_App) internetRadio_App = new Mtb_Applications_StatusBar(internetRadio_App_Task, &internet_Radio_Task_H, "Int Rad Task", {9,0}, 6144);
     return internetRadio_App;
 }
-MTB_REGISTER_APP(internetRadio_App, 9, 0)
+MTB_REGISTER_APP_WITH_UI(internetRadio_App, 9, 0, manifest, ui_api, ui_data)
 
-//***************************************************************************************************
-void  internetRadio_App_Task(void* dApplication){
-    Mtb_Applications *THIS_APP = (Mtb_Applications *) dApplication;
-    THIS_APP->mtb_App_Set_EC11_Cb_Fns(intRadioButtonControl, mtb_Vol_Control_Encoder);
-    THIS_APP->mtb_App_Set_Ble_Comm_Fns(selectRadioStations, playRadioStationLink, updateSavedStations, volumeControl);
-    THIS_APP->mtb_App_Init(mtb_Audio_Out_Sv);
-  //*************************************************************************************************
-    AudioTextTransfer_T audioTextReceiver;
-    Mtb_ScrollText_t fmStation(11, 46, 116, Terminal6x8, CYAN, 15, 20000, 20000);
-    Mtb_ScrollText_t streamTitle(11, 55, 116, Terminal6x8, YELLOW, 30, 20000, 5000);
-    Mtb_ScrollText_t conn2Sta(11, 55, 116, Terminal6x8, ORANGE_RED, 15, 20000, 1000);
-    Mtb_FixedText_t internet_Text(6, 14, Terminal8x12);
-    Mtb_FixedText_t radio_Text(14, 28, Terminal8x12);
+//****************************************************************************************
+static void showSettingsOnPage() {
+  internetRadio_App->mtb_App_Set_State("station", String(currentRadioStation.stationName) + "|" + currentRadioStation.streamLink);
+  internetRadio_App->mtb_App_Set_State("link", String(currentRadioStation.streamLink));
+}
 
-    //statusBarNotif.mtb_Scroll_This_Text("BLUETOOTH LINK DISABLED FOR SEAMLESS AUDIO STREAMING", BLUE_GREEN);
-    
-    internet_Text.mtb_Write_Colored_String("Internet", FLORAL_WHITE);
-    radio_Text.mtb_Write_Colored_String("Radio", FLORAL_WHITE);
-    mtb_Draw_Local_Png({"/batIcons/fmRadio.png", 68, 10});
-    mtb_Draw_Local_Png({"/batIcons/radStation.png", 2, 46});
-    mtb_Draw_Local_Png({"/batIcons/radStrmTitle.png", 2, 55});
-    mtb_Panel_Draw_Rect(0, 44, 127, 63, PURPLE_NAVY);
-//****************************************************************************************************
-    currentRadioStation = (RadioStation_t){
-      "Naija Hits FM",
-      "https://stream.zeno.fm/thbqnu2wvmzuv",
-      1
-    };
-    
-    while (THIS_APP_IS_ACTIVE == pdTRUE){
-    mtb_Read_Nvs_Struct("currentRadSta", &currentRadioStation, sizeof(RadioStation_t));
+static void changeStation(const char* name, size_t nameLength, const char* link) {
+  if(strncmp(link, "http://", 7) != 0 && strncmp(link, "https://", 8) != 0){
+    internetRadio_App->mtb_App_Set_State("status", "The stream's address must start with http:// or https://");
+    return;
+  }
+  strlcpy(currentRadioStation.stationName, name, min(nameLength + 1, sizeof(currentRadioStation.stationName)));
+  strlcpy(currentRadioStation.streamLink, link, sizeof(currentRadioStation.streamLink));
+  mtb_Write_Nvs_Struct("currentRadSta", &currentRadioStation, sizeof(currentRadioStation));
+  showSettingsOnPage();
+  internetRadio_App->elementRefresh = true;
+}
 
-    conn2Sta.mtb_Scroll_This_Text("Awaiting internet connection...", GREEN_LIZARD);
-    while(!(Mtb_Applications::internetConnectStatus) && (THIS_APP_IS_ACTIVE == pdTRUE)) vTaskDelay(pdMS_TO_TICKS(500));
+static void setStation(JsonDocument& command) {                 // app_command 0. The value is "Name|stream address".
+  const char* station = command["station"] | "";
+  const char* link = strchr(station, '|');
+  if(link) changeStation(station, link - station, link + 1);
+}
 
-    delay(500); //This delay is placed here to allow "audioTextInfo_Q" to be created.
-    bool cont_To_Host = false;
-    conn2Sta.mtb_Scroll_This_Text("Connecting to Station....", ORANGE_RED);
-    
-    do{
-      delay(500);
-      cont_To_Host = mtb_audioPlayer->mtb_ConnectToHost(currentRadioStation.streamLink);
-    } while((cont_To_Host != true) && (THIS_APP_IS_ACTIVE == pdTRUE));
+static void setLink(JsonDocument& command) {                    // app_command 1
+  String link = command["link"] | "";
+  link.trim();
+  changeStation("My station", 10, link.c_str());
+}
 
-      //conn2Sta.mtb_Scroll_Active(STOP_SCROLL);
-      fmStation.mtb_Scroll_This_Text(currentRadioStation.stationName, CYAN);
-      conn2Sta.mtb_Scroll_This_Text("Connected to Radio Station..!!", LEMON_MERINGUE);
+//****************************************************************************************
+void internetRadio_App_Task(void* dApplication){
+  Mtb_Applications *THIS_APP = (Mtb_Applications *) dApplication;
 
-      while ((Mtb_Applications::internetConnectStatus) && (mic_OR_dac == ON_DAC) && (THIS_APP_IS_ACTIVE == pdTRUE)){
-        if(xQueueReceive(audioTextInfo_Q, &audioTextReceiver, 0) == pdTRUE){
-          switch(audioTextReceiver.Audio_Text_type){
+  currentRadioStation = (RadioStation_t){"Naija Hits", "https://stream.zeno.fm/thbqnu2wvmzuv", 1};
+  mtb_Read_Nvs_Struct("currentRadSta", &currentRadioStation, sizeof(currentRadioStation));
+  showSettingsOnPage();
 
-            case AUDIO_SHOW_STATION:
-                fmStation.mtb_Scroll_This_Text(audioTextReceiver.Audio_Text_Data, CYAN);
-                //ESP_LOGI(TAG, "Radio Station: %s\n", audioTextReceiver.Audio_Text_Data);
-                break;
+  THIS_APP->mtb_App_Set_EC11_Cb_Fns(buttonDoNothing, mtb_Vol_Control_Encoder);
+  THIS_APP->mtb_App_Set_Command_Fns(setStation, setLink, mtb_Set_Volume);
+  THIS_APP->mtb_App_Init(mtb_Audio_Out_Sv);
 
-            case AUDIO_SHOWS_STREAM_TITLE:
-                streamTitle.mtb_Scroll_This_Text(audioTextReceiver.Audio_Text_Data, YELLOW);
-                //ESP_LOGI(TAG, "Stream Title: %s\n", audioTextReceiver.Audio_Text_Data);
-                break;
+  EXT_RAM_BSS_ATTR static AudioTextTransfer_T text;
+  Mtb_ScrollText_t stationLine(11, 46, 116, Terminal6x8, CYAN, 15, 20000, 20000);
+  Mtb_ScrollText_t titleLine(11, 55, 116, Terminal6x8, YELLOW, 30, 20000, 5000);
+  int shownVolume = -1;
 
-            default: //ESP_LOGI(TAG, "OTHER INFO: %s\n", audioTextReceiver.Audio_Text_Data);
-                break;
-          }
+  Mtb_FixedText_t internet_Text(6, 14, Terminal8x12, FLORAL_WHITE), radio_Text(14, 28, Terminal8x12, FLORAL_WHITE);
+  internet_Text.mtb_Write_String("Internet");
+  radio_Text.mtb_Write_String("Radio");
+  mtb_Draw_Local_Png({"/batIcons/fmRadio.png", 68, 10});
+  mtb_Draw_Local_Png({"/batIcons/radStation.png", 2, 46});
+  mtb_Draw_Local_Png({"/batIcons/radStrmTitle.png", 2, 55});
+  mtb_Panel_Draw_Rect(0, 44, 127, 63, PURPLE_NAVY);
+
+  auto showTitle = [&](const char* message, uint16_t color){
+    titleLine.mtb_Scroll_Active(STOP_SCROLL);
+    titleLine.mtb_Scroll_This_Text(message, color);
+  };
+
+  while(THIS_APP_IS_ACTIVE == pdTRUE){
+    THIS_APP->elementRefresh = false;
+    String name = currentRadioStation.stationName;
+    stationLine.mtb_Scroll_Active(STOP_SCROLL);
+    stationLine.mtb_Scroll_This_Text(name, CYAN);
+
+    mtb_Dac_Or_Mic_Status(OFF_DAC_N_MIC);                       // Ends the previous station
+    showTitle("Waiting for the internet...", GREEN_LIZARD);
+    if(!mtb_App_Wait_For_Internet(THIS_APP)) continue;
+    // The audio service makes these when it starts
+    while((audio == nullptr || mtb_audioPlayer == nullptr || audioTextInfo_Q == NULL) && THIS_APP_IS_ACTIVE == pdTRUE) delay(100);
+    if(THIS_APP_IS_ACTIVE != pdTRUE) break;
+
+    showTitle("Connecting...", ORANGE_RED);
+    THIS_APP->mtb_App_Set_State("status", "Connecting to " + name + "...");
+    xQueueReset(audioTextInfo_Q);
+    if(!mtb_audioPlayer->mtb_ConnectToHost(currentRadioStation.streamLink)){
+      if(THIS_APP->elementRefresh || THIS_APP_IS_ACTIVE != pdTRUE) continue;
+      ESP_LOGW(TAG, "No connection to the station");
+      showTitle("No answer. Trying again...", ORANGE_RED);
+      THIS_APP->mtb_App_Set_State("status", name + " does not answer. Trying again. You can also choose another station.");
+      mtb_App_Wait(THIS_APP, 5000);
+      continue;
+    }
+    showTitle("Playing", LEMON_MERINGUE);
+    THIS_APP->mtb_App_Set_State("status", name);
+
+    while(Mtb_Applications::internetConnectStatus && mic_OR_dac == ON_DAC && mtb_App_Wait(THIS_APP, 100)){
+      mtb_Show_Volume_On_Page(THIS_APP, shownVolume);
+      while(xQueueReceive(audioTextInfo_Q, &text, 0) == pdTRUE){
+        if(!text.Audio_Text_Data[0]) continue;
+        if(text.Audio_Text_type == AUDIO_SHOW_STATION){
+          stationLine.mtb_Scroll_Active(STOP_SCROLL);
+          stationLine.mtb_Scroll_This_Text(text.Audio_Text_Data, CYAN);
+        } else if(text.Audio_Text_type == AUDIO_SHOWS_STREAM_TITLE){
+          showTitle(text.Audio_Text_Data, YELLOW);
+          THIS_APP->mtb_App_Set_State("status", name + ": " + text.Audio_Text_Data);
         }
-        //  else if(xSemaphoreTake(audio_In_Data_Collected_Sem_H, 0) == pdTRUE){
-        //   // audioVisualizer();
-        //   // if(visualize the audio samples)audioVisualizer(&RadioAudioTransferBuffer);
-        //   // if(save radio data to flash drive)
-        //   // if(transmit through bluetooth)
-        // } 
-        else  vTaskDelay(1);
+      }
     }
+  }
 
-    conn2Sta.mtb_Scroll_This_Text("Disconnected from Station.", ORANGE_RED);
+  stationLine.mtb_Scroll_Active(STOP_SCROLL);
+  titleLine.mtb_Scroll_Active(STOP_SCROLL);
+  mtb_Delete_This_App(THIS_APP);
 }
-// fmStation.mtb_Scroll_Active(STOP_SCROLL);
-// streamTitle.mtb_Scroll_Active(STOP_SCROLL);
-// conn2Sta.mtb_Scroll_Active(STOP_SCROLL);
-mtb_Delete_This_App(THIS_APP);
-}
-
-//##############################################################################################################
-// void station_Poster_Download(void){
-//   // if((mtb_Draw_Local_Png(currentRadioStation.posterFlashPath.c_str(), 1, 10))){
-//   // String downloadSuccess = downloadFireStrgFile(currentRadioStation.posterBucketPath, currentRadioStation.posterFlashPath);
-//   // if (downloadSuccess == "Download success") mtb_Draw_Local_Png(currentRadioStation.posterFlashPath.c_str(), 1, 10);
-//   // else statusBarNotif.mtb_Scroll_This_Text("STATION POSTER NOT FOUND.", ORANGE); //REPLACE THIS CODE WITH A GENERIC GIF SHOWING STATION NOT FOUND.
-//   // }
-// }
-
-//##############################################################################################################
-void intRadioButtonControl(button_event_t button_Data){
-        switch (button_Data.type){
-        case BUTTON_RELEASED:
-        break;
-
-        case BUTTON_PRESSED:
-        break;
-
-        case BUTTON_PRESSED_LONG:
-          break;
-
-        case BUTTON_CLICKED:
-          switch (button_Data.count){
-            case 1:
-                break;
-            case 2:
-                break;
-            case 3:
-                break;
-            default:
-                break;
-          }
-        break;
-        default:
-        break;
-    }
-}
-
-
-//***************************************************************************************************
-void selectRadioStations(JsonDocument& dCommand){
-}
-
-//************************************************************************************************
-void playRadioStationLink(JsonDocument& dCommand){
-  const char* streamLink = dCommand["stationLink"];
-  const char* stationName = dCommand["stationName"];
-
-  strcpy(currentRadioStation.stationName, stationName); // Copy the station name to the current radio station
-  strcpy(currentRadioStation.streamLink, streamLink); // Copy the stream link to the current radio station
-
-  ESP_LOGI(TAG, "Playing Station: %s\n", currentRadioStation.stationName);
-  ESP_LOGI(TAG, "Stream Link: %s\n", currentRadioStation.streamLink);
-
-  mtb_Write_Nvs_Struct("currentRadSta", &currentRadioStation, sizeof(RadioStation_t));
-  mtb_Dac_Or_Mic_Status(OFF_DAC_N_MIC);
-}
-
-// Function to write a RadioStation's info to a CSV file
-void updateSavedStations(JsonDocument& dCommand){                                 // RECEIVES THE STATION DETAILS AS A JSON.
-  // uint8_t stationNumber = dCommand["serialNumber"];
-  // String stationName = dCommand["stationName"];
-  // String streamLink = dCommand["streamLink"];
-  // // String posterPath = dCommand["posterPath"];
-  // // String posterLinkInCloud = dCommand["posterLinkInCloud"];
-
-  // uint8_t stationFound = searchStationInFavorites(stationName);
-
-  // if (stationFound) return;
-  // else{
-  // // Open the CSV file for appending (or create it if it doesn't exist)
-  // File csvFile = LittleFS.open(favouriteRadioStationsFilePath, FILE_APPEND);
-  
-  //     if (!csvFile) {
-  //       ESP_LOGI(TAG, "Failed to open file for writing.\n");
-  //       return;
-  //     }
-  //     // Write the RadioStation information to the CSV file
-  //     csvFile.print(stationNumber);
-  //     csvFile.print(",");
-  //     csvFile.print(stationName);
-  //     csvFile.print(",");
-  //     csvFile.println(streamLink);
-  //     // csvFile.print(",");
-  //     // csvFile.println(posterPath);
-  //     // csvFile.print(",");
-  //     // csvFile.println(posterLinkInCloud);
-  //     // Close the file
-  //     csvFile.close();
-  //     ESP_LOGI(TAG, "Station info written to CSV file.\n");
-  //   }
-}
-
-//************************************************************************************************
-void volumeControl(JsonDocument& dCommand){
-  uint8_t volumeLevel = dCommand["volume"];
-  audio->setVolume(volumeLevel);
-  mtb_Write_Nvs_Struct("dev_Volume", &volumeLevel, sizeof(uint8_t));
-}
-
-// //************************************************************************************************
-// // Function to retrieve a Radio Station entry by its serial number and return it as a JSON string
-// String getStationInfoAsJson(int serialNumber) {
-
-//   // Open the CSV file for reading
-//   File file = LittleFS.open(favouriteRadioStationsFilePath, FILE_READ);
-//   if (!file) {
-//     ESP_LOGI(TAG, "Failed to open file for reading\n");
-//     return "";
-//   }
-
-//   // Read the file line by line to find the matching serial number
-//   while (file.available()) {
-//     String line = file.readStringUntil('\n');
-//     int foundSerialNumber = line.substring(0, line.indexOf(',')).toInt();
-//     if (foundSerialNumber == serialNumber) {
-//       // If the serial number matches, parse the line and create a JSON object
-//       JsonDocument doc(1024);
-//       // Splitting the CSV line into parts
-//       int startIndex = 0, endIndex = 0;
-//       endIndex = line.indexOf(',', startIndex);
-//       doc["serialNumber"] = line.substring(startIndex, endIndex).toInt();
-
-//       startIndex = endIndex + 1;
-//       endIndex = line.indexOf(',', startIndex);
-//       doc["stationName"] = line.substring(startIndex, endIndex);
-
-//       startIndex = endIndex + 1;
-//       endIndex = line.indexOf(',', startIndex);
-//       doc["streamLink"] = line.substring(startIndex, endIndex);
-
-//       // startIndex = endIndex + 1;
-//       // endIndex = line.length();
-//       // doc["posterPath"] = line.substring(startIndex, endIndex);
-
-//       // Convert JSON object to String
-//       String jsonString;
-//       serializeJson(doc, jsonString);
-//       file.close();
-//       return jsonString;
-//     }
-//   }
-//   // Close the file if the serial number is not found
-//   file.close();
-//   // Return an empty string if no matching station is found
-//   return "";
-// }
-
-// // Function to search for a station by name and return its serial number
-// int searchStationInFavorites(const String& stationName) {
-
-//   // Open the CSV file for reading
-//   File file = LittleFS.open(favouriteRadioStationsFilePath, FILE_READ);
-//   if (!file) {
-//     ESP_LOGI(TAG, "Failed to open file for reading\n");
-//     return 0;
-//   }
-
-//   while (file.available()) {
-//     String line = file.readStringUntil('\n');
-//     int firstCommaIndex = line.indexOf(',');
-//     int secondCommaIndex = line.indexOf(',', firstCommaIndex + 1);
-//     String currentStationName = line.substring(firstCommaIndex + 1, secondCommaIndex);
-
-//     // Compare the current station name with the provided station name
-//     if (currentStationName.equalsIgnoreCase(stationName)) {
-//       // If found, extract the serial number and return it
-//       String serialNumberStr = line.substring(0, firstCommaIndex);
-//       int serialNumber = serialNumberStr.toInt();
-//       file.close();
-//       return serialNumber;
-//     }
-//   }
-
-//   // Close the file and return 0 if the station name is not found
-//   file.close();
-//   return 0;
-// }
-
-
-// // Function to remove a Radio Station entry by its serial number
-// void removeFromFavourites(JsonDocument& dCommand){               //RECEIVES THE STATION SERIAL NUMBER.
-
-//   int serialNumber = dCommand["serialNumber"];
-
-//   // Open the original CSV file for reading
-//   File originalFile = LittleFS.open(favouriteRadioStationsFilePath, FILE_READ);
-//   if (!originalFile) {
-//     ESP_LOGI(TAG, "Failed to open file for reading\n");
-//     return;
-//   }
-
-//   // Create a temporary file for the new CSV content
-//   String tempFileName = "/temp_stations.csv";
-//   File tempFile = LittleFS.open(tempFileName, FILE_WRITE);
-//   if (!tempFile) {
-//     ESP_LOGI(TAG, "Failed to open temporary file for writing \n");
-//     originalFile.close(); // Make sure to close the original file before returning
-//     return;
-//   }
-
-//   // Read the original file line by line and write to the temporary file if the serial number does not match
-//   while (originalFile.available()) {
-//     String line = originalFile.readStringUntil('\n');
-//     // Split the line by comma and check the first value (serial number)
-//     int lineSerialNumber = line.substring(0, line.indexOf(',')).toInt();
-//     if (lineSerialNumber != serialNumber) {
-//       tempFile.println(line); // Write to temp file if serial number does not match
-//     }
-//   }
-
-//   // Close both files before renaming
-//   originalFile.close();
-//   tempFile.close();
-
-//   // Remove the original file
-//   LittleFS.remove(favouriteRadioStationsFilePath);
-//   // Rename the temporary file to the original file name
-//   LittleFS.rename(tempFileName, favouriteRadioStationsFilePath);
-
-//   ESP_LOGI(TAG, "Station entry removed.\n");
-// }
-
-//************************************************************************************************
-
-// void playRadioStationNew(JsonDocument& dCommand){ // Play by receiving station name from App.
-//   RadioStation_t radioStation;
-//   radioStation.stationName = dCommand["stationName"].as<String>();
-
-//   uint8_t stationFoundInFav = searchStationInFavorites(radioStation.stationName);
-
-//   if (stationFoundInFav){
-//     dCommand["serialNumber"] = stationFoundInFav;
-//     playRadioStationNumber(dCommand);
-//     return;
-//     }else{
-//           radioStation.streamLink = dCommand["streamLink"].as<String>();
-//           //String posterLinkOnline = dCommand["posterLinkOnline"].as<String>();
-
-//       // // Download the file and save it to LittleFS
-//       // if (downloadStationPoster(posterLinkOnline, posterCurrentStation)) {
-//       //   ESP_LOGI(TAG, "File successfully downloaded and saved to LittleFS.");
-//       //   // You can now do something with the file.
-//       // } else {
-//       //   ESP_LOGI(TAG, "Failed to download or save the file.\n");
-//       // }
-//       //currentRadioStation.posterFlashPath = posterCurrentStation;
-//       currentRadioStation = radioStation;
-
-//       mtb_Write_Nvs_Struct("currentRadSta", &currentRadioStation, sizeof(RadioStation_t));
-
-//       radioPlayReady = false;
-//     }
-// }
