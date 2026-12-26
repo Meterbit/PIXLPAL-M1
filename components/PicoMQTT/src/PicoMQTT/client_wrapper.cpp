@@ -28,7 +28,7 @@ int ClientWrapper::available_wait(unsigned long timeout) {
         if (elapsed > timeout) {
             return 0;
         }
-        yield();
+        delay(1);   // Not yield(): that keeps the idle task from running and trips the task watchdog
     }
 }
 

@@ -36,7 +36,6 @@ EXT_RAM_BSS_ATTR TaskHandle_t appLauncher_Task_H = NULL;
 EXT_RAM_BSS_ATTR TaskHandle_t nvsAccess_Task_Handle = NULL;
 EXT_RAM_BSS_ATTR QueueHandle_t appLauncherQueue = NULL;
 EXT_RAM_BSS_ATTR QueueHandle_t nvsAccessQueue = NULL;
-EXT_RAM_BSS_ATTR SemaphoreHandle_t nvsAccessComplete_Sem = NULL;
 
 void (*mtb_Common_EncoderFn_ptr)(rotary_encoder_rotation_t) = encoderDoNothing;
 void (*mtb_Common_ButtonFn_Ptr)(button_event_t) = buttonDoNothing;
@@ -201,7 +200,7 @@ void nvsAccessTask(void* dService){
             if(error1 != ESP_OK){
                 ESP_LOGI(TAG, "Error reading NVS: %s\n", esp_err_to_name(error1));
             }
-            xSemaphoreGive(nvsAccessComplete_Sem);
+            xSemaphoreGive(nvsAccessObjHolder.done);
         } else if(nvsAccessObjHolder.read_OR_Write == NVS_MEM_WRITE){
                 nvs_handle write_nvs_handle;
                 esp_err_t err = nvs_open("hx_list", NVS_READWRITE, &write_nvs_handle);
@@ -211,7 +210,7 @@ void nvsAccessTask(void* dService){
                 if(error1 != ESP_OK){
                 ESP_LOGI(TAG, "Error writing NVS: %s\n", esp_err_to_name(error1));
             }
-                xSemaphoreGive(nvsAccessComplete_Sem);
+                xSemaphoreGive(nvsAccessObjHolder.done);
         }
     }
         mtb_Delete_This_Service(THIS_SERV);
@@ -589,29 +588,31 @@ Mtb_Applications* mtb_Identify_App_By_ID(Mtb_User_AppID_t dAppID, Mtb_Action_On_
     return nullptr;
 }
 
-esp_err_t mtb_Write_Nvs_Struct(const char* keyIdentifier, void* struct_pointer, size_t struct_sized) {
-    NvsAccessParams_t dataWriteHolder{
-        .read_OR_Write = NVS_MEM_WRITE,
-        .key = keyIdentifier,
-        .struct_ptr = struct_pointer,
-        .struct_size = struct_sized
+// Each request carries its own completion signal, so tasks can make requests at the same
+// time. A shared lock would not be safe: app cycling can suspend a task that holds it.
+static void requestNvsAccess(bool readOrWrite, const char* key, void* struct_ptr, size_t struct_size) {
+    StaticSemaphore_t doneStorage;
+    NvsAccessParams_t request{
+        .read_OR_Write = readOrWrite,
+        .key = key,
+        .struct_ptr = struct_ptr,
+        .struct_size = struct_size,
+        .done = xSemaphoreCreateBinaryStatic(&doneStorage)
     };
-    xQueueSend(nvsAccessQueue, &dataWriteHolder, pdMS_TO_TICKS(5000));
+    // Wait for room in the queue: giving up would mean waiting below for a request that was never made
+    while(xQueueSend(nvsAccessQueue, &request, pdMS_TO_TICKS(1000)) != pdTRUE) mtb_Launch_This_Service(mtb_Read_Write_NVS_Sv);
     mtb_Launch_This_Service(mtb_Read_Write_NVS_Sv);
-    xSemaphoreTake(nvsAccessComplete_Sem, portMAX_DELAY);
+    // The NVS task stops itself when idle. Start it again if it stopped just as this request arrived.
+    while(xSemaphoreTake(request.done, pdMS_TO_TICKS(1000)) != pdTRUE) mtb_Launch_This_Service(mtb_Read_Write_NVS_Sv);
+}
+
+esp_err_t mtb_Write_Nvs_Struct(const char* keyIdentifier, void* struct_pointer, size_t struct_sized) {
+    requestNvsAccess(NVS_MEM_WRITE, keyIdentifier, struct_pointer, struct_sized);
     return 0;
 }
 
 esp_err_t mtb_Read_Nvs_Struct(const char* keyIdentifier, void* struct_pointer, size_t struct_sized) {
-    NvsAccessParams_t dataReadHolder{
-        .read_OR_Write = NVS_MEM_READ,
-        .key = keyIdentifier,
-        .struct_ptr = struct_pointer,
-        .struct_size = struct_sized
-    };
-    xQueueSend(nvsAccessQueue, &dataReadHolder, pdMS_TO_TICKS(5000));
-    mtb_Launch_This_Service(mtb_Read_Write_NVS_Sv);
-    xSemaphoreTake(nvsAccessComplete_Sem, portMAX_DELAY);
+    requestNvsAccess(NVS_MEM_READ, keyIdentifier, struct_pointer, struct_sized);
     return 0;
 }
 

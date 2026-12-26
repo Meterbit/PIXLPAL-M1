@@ -1,6 +1,6 @@
 idf_component_register( SRCS "main.cpp" 
                         INCLUDE_DIRS "." 
-                        REQUIRES meterbit_system ebtn meterbit_audio meterbit_wifi meterbit_graphics "nvs_flash"
+                        REQUIRES meterbit_system ebtn meterbit_audio meterbit_wifi meterbit_web meterbit_graphics "nvs_flash"
 
                         App_TemplateApp
                         App_Example_Write_Text
