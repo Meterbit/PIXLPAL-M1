@@ -173,7 +173,7 @@ void audio_Out_Processing_Task(void *d_Service){
     switch(audioOutMode){
       case CONNECT_HOST: mtb_audioPlayer->contdSucceed = (int8_t) audio->connecttohost(mtb_audioPlayer->host_Url.c_str(), mtb_audioPlayer->host_Username.c_str(), mtb_audioPlayer->host_Password.c_str());
         break;
-      case OPENAI_SPEECH: mtb_audioPlayer->contdSucceed = (int8_t) audio->openai_speech(String(openai_key), mtb_audioPlayer->openAI_Model, mtb_audioPlayer->speech_Message, mtb_audioPlayer->openAI_Instructions, mtb_audioPlayer->openAI_Voice, mtb_audioPlayer->openAI_ResponseFormat, mtb_audioPlayer->openAI_Speed);
+      case OPENAI_SPEECH: mtb_audioPlayer->contdSucceed = (int8_t) audio->openai_speech(mtb_audioPlayer->openAI_Key, mtb_audioPlayer->openAI_Model, mtb_audioPlayer->speech_Message, mtb_audioPlayer->openAI_Instructions, mtb_audioPlayer->openAI_Voice, mtb_audioPlayer->openAI_ResponseFormat, mtb_audioPlayer->openAI_Speed);
         break;
       case CONNECT_SPEECH: mtb_audioPlayer->contdSucceed = (int8_t) audio->connecttospeech(mtb_audioPlayer->speech_Message.c_str(), mtb_audioPlayer->ggle_Lang.c_str());
         break;
@@ -305,6 +305,8 @@ void initAudioVisualPattern(void){
 
   srand(time(NULL));
   mtb_Read_Nvs_Struct("audioSpecSet", &audioSpecVisual_Set, sizeof(AudioSpectVisual_Set_t));
+  if(audioSpecVisual_Set.selectedPattern >= NO_OF_AUDSPEC_PATTERNS) audioSpecVisual_Set.selectedPattern = 0;
+  if(audioSpecVisual_Set.randomInterval < 2) audioSpecVisual_Set.randomInterval = 2;     // A timer cannot have a period of 0
   if(showRandomPatternTimer_H == NULL) showRandomPatternTimer_H = xTimerCreate("rand pat tim", pdMS_TO_TICKS(audioSpecVisual_Set.randomInterval * 1000), pdTRUE, NULL, randomPattern_TimerCallback);
 }
 
@@ -361,60 +363,60 @@ void mtb_Audio_Info(Audio::msg_t m) {
         case Audio::evt_info:           
           ESP_LOGI(TAG, "AudioI2S Info: %s \n",  m.msg);
           audioTextTransferBuffer.Audio_Text_type = AUDIO_INFO;
-          strcpy(audioTextTransferBuffer.Audio_Text_Data, m.msg);
+          strlcpy(audioTextTransferBuffer.Audio_Text_Data, m.msg ? m.msg : "", sizeof(audioTextTransferBuffer.Audio_Text_Data));
           xQueueSend(audioTextInfo_Q, &audioTextTransferBuffer, 0);
         break;
         case Audio::evt_eof:            
           ESP_LOGI(TAG, "EOF MP3: %s \n",  m.msg);
           audioTextTransferBuffer.Audio_Text_type = AUDIO_EOF_MP3;
-          strcpy(audioTextTransferBuffer.Audio_Text_Data, m.msg);
+          strlcpy(audioTextTransferBuffer.Audio_Text_Data, m.msg ? m.msg : "", sizeof(audioTextTransferBuffer.Audio_Text_Data));
           xQueueSend(audioTextInfo_Q, &audioTextTransferBuffer, 0);
         break;
         case Audio::evt_bitrate:        
           ESP_LOGI(TAG, "Bitrate: %s \n",  m.msg);
           audioTextTransferBuffer.Audio_Text_type = AUDIO_BITRATE;
-          strcpy(audioTextTransferBuffer.Audio_Text_Data, m.msg);
+          strlcpy(audioTextTransferBuffer.Audio_Text_Data, m.msg ? m.msg : "", sizeof(audioTextTransferBuffer.Audio_Text_Data));
           xQueueSend(audioTextInfo_Q, &audioTextTransferBuffer, 0); 
         break; // icy-bitrate or bitrate from metadata
         case Audio::evt_icyurl:         
           ESP_LOGI(TAG, "ICYURL: %s \n",  m.msg);
           audioTextTransferBuffer.Audio_Text_type = AUDIO_ICYURL;
-          strcpy(audioTextTransferBuffer.Audio_Text_Data, m.msg);
+          strlcpy(audioTextTransferBuffer.Audio_Text_Data, m.msg ? m.msg : "", sizeof(audioTextTransferBuffer.Audio_Text_Data));
           xQueueSend(audioTextInfo_Q, &audioTextTransferBuffer, 0);
         break;
         case Audio::evt_id3data:        
           ESP_LOGI(TAG, "ID3 Data: %s \n",  m.msg);
           audioTextTransferBuffer.Audio_Text_type = AUDIO_ID3DATA;
-          strcpy(audioTextTransferBuffer.Audio_Text_Data, m.msg);
+          strlcpy(audioTextTransferBuffer.Audio_Text_Data, m.msg ? m.msg : "", sizeof(audioTextTransferBuffer.Audio_Text_Data));
           xQueueSend(audioTextInfo_Q, &audioTextTransferBuffer, 0);
         break; // id3-data or metadata
         case Audio::evt_lasthost:       
           ESP_LOGI(TAG, "LastHost: %s \n",  m.msg);
           audioTextTransferBuffer.Audio_Text_type = AUDIO_LASTHOST;
-          strcpy(audioTextTransferBuffer.Audio_Text_Data, m.msg);
+          strlcpy(audioTextTransferBuffer.Audio_Text_Data, m.msg ? m.msg : "", sizeof(audioTextTransferBuffer.Audio_Text_Data));
           xQueueSend(audioTextInfo_Q, &audioTextTransferBuffer, 0);
         break;
         case Audio::evt_name:           
           ESP_LOGI(TAG, "Station: %s \n",  m.msg);
           audioTextTransferBuffer.Audio_Text_type = AUDIO_SHOW_STATION;
-          strcpy(audioTextTransferBuffer.Audio_Text_Data, m.msg);
+          strlcpy(audioTextTransferBuffer.Audio_Text_Data, m.msg ? m.msg : "", sizeof(audioTextTransferBuffer.Audio_Text_Data));
           xQueueSend(audioTextInfo_Q, &audioTextTransferBuffer, 0);
         break; // station name or icy-name
         case Audio::evt_streamtitle:    
           ESP_LOGI(TAG, "Stream Title: %s \n",  m.msg);
           audioTextTransferBuffer.Audio_Text_type = AUDIO_SHOWS_STREAM_TITLE;
-          strcpy(audioTextTransferBuffer.Audio_Text_Data, m.msg);
+          strlcpy(audioTextTransferBuffer.Audio_Text_Data, m.msg ? m.msg : "", sizeof(audioTextTransferBuffer.Audio_Text_Data));
           xQueueSend(audioTextInfo_Q, &audioTextTransferBuffer, 0);
         break;
         case Audio::evt_icylogo:
           ESP_LOGI(TAG, "ICY Logo: ... %s\n", m.msg);
           audioTextTransferBuffer.Audio_Text_type = AUDIO_ICYLOGO;
-          strcpy(audioTextTransferBuffer.Audio_Text_Data, m.msg);
+          strlcpy(audioTextTransferBuffer.Audio_Text_Data, m.msg ? m.msg : "", sizeof(audioTextTransferBuffer.Audio_Text_Data));
         break;
         case Audio::evt_icydescription:
           ESP_LOGI(TAG, "ICY Description: %s \n",  m.msg);
           audioTextTransferBuffer.Audio_Text_type = AUDIO_ICY_DESCRIPTION;
-          strcpy(audioTextTransferBuffer.Audio_Text_Data, m.msg);
+          strlcpy(audioTextTransferBuffer.Audio_Text_Data, m.msg ? m.msg : "", sizeof(audioTextTransferBuffer.Audio_Text_Data));
           xQueueSend(audioTextInfo_Q, &audioTextTransferBuffer, 0);
          break;
 
@@ -423,13 +425,13 @@ void mtb_Audio_Info(Audio::msg_t m) {
         case Audio::evt_lyrics:         
           ESP_LOGI(TAG, "Sync Lyrics:  %s\n", m.msg);
           audioTextTransferBuffer.Audio_Text_type = AUDIO_SYNC_LYRICS;
-          strcpy(audioTextTransferBuffer.Audio_Text_Data, m.msg);
+          strlcpy(audioTextTransferBuffer.Audio_Text_Data, m.msg ? m.msg : "", sizeof(audioTextTransferBuffer.Audio_Text_Data));
           xQueueSend(audioTextInfo_Q, &audioTextTransferBuffer, 0); 
         break;
         case Audio::evt_log:
           ESP_LOGI(TAG, "Audio Logs:   %s\n", m.msg);
           audioTextTransferBuffer.Audio_Text_type = AUDIO_LOG;
-          strcpy(audioTextTransferBuffer.Audio_Text_Data, m.msg);
+          strlcpy(audioTextTransferBuffer.Audio_Text_Data, m.msg ? m.msg : "", sizeof(audioTextTransferBuffer.Audio_Text_Data));
           xQueueSend(audioTextInfo_Q, &audioTextTransferBuffer, 0); 
         break;
         default:    ESP_LOGI(TAG, "Message:..... %s\n", m.msg); break;
@@ -706,7 +708,7 @@ bool MTB_Audio::mtb_Openai_Speech(const String& model, const String& input, cons
   mtb_Dac_Or_Mic_Status(ON_DAC);
 
   while (contdSucceed == -1 && countdown-->0) delay(5);
-  return (bool) contdSucceed;
+  return contdSucceed == 1;      // It is still -1 if there was no answer in time
 }
 
 bool MTB_Audio::mtb_ConnectToHost(const char* host, const char* user, const char* pwd){
@@ -721,7 +723,7 @@ bool MTB_Audio::mtb_ConnectToHost(const char* host, const char* user, const char
   mtb_Dac_Or_Mic_Status(ON_DAC);
 
   while (contdSucceed == -1 && countdown-->0) delay(5);
-  return (bool) contdSucceed;
+  return contdSucceed == 1;      // It is still -1 if there was no answer in time
 }
 
 bool MTB_Audio::mtb_ConnectToSpeech(const char* speech, const char* lang){
@@ -735,7 +737,7 @@ bool MTB_Audio::mtb_ConnectToSpeech(const char* speech, const char* lang){
   mtb_Dac_Or_Mic_Status(ON_DAC);
 
   while (contdSucceed == -1 && countdown-->0) delay(5);
-  return (bool) contdSucceed;
+  return contdSucceed == 1;      // It is still -1 if there was no answer in time
 }
 
 bool MTB_Audio::mtb_ConnectToUSB_FS( const char *path, int32_t m_fileStartPos){
@@ -756,7 +758,7 @@ bool MTB_Audio::mtb_ConnectToUSB_FS( const char *path, int32_t m_fileStartPos){
   }
 
   while (contdSucceed == -1 && countdown-->0) delay(5);
-  return (bool) contdSucceed;
+  return contdSucceed == 1;      // It is still -1 if there was no answer in time
 }
 
 

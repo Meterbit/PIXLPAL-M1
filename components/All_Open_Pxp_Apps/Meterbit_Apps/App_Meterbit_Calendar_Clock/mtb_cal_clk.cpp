@@ -7,9 +7,10 @@
 #include "mtb_ntp.h"
 #include "mtb_engine.h"
 #include "mtb_text_scroll.h"
+#include "mtb_app_tools.h"
+#include "calendarClock_ui.h"
 
-void clock_Color_Change(JsonDocument&);
-void get_NTP_Local_Time(JsonDocument&);
+static void getTimeAgain(JsonDocument&);
 
 EXT_RAM_BSS_ATTR TaskHandle_t classicClock_Task_H = NULL;
 void calendarClock_App_Task(void *dApplication);
@@ -19,12 +20,13 @@ Mtb_Applications* calendarClock_App_GetInstance() {
     if (!calendarClock_App) calendarClock_App = new Mtb_Applications_StatusBar(calendarClock_App_Task, &classicClock_Task_H, "Classic Clock", {0,0}, 2560, ICONS_ONLY_STATUS_BAR);
     return calendarClock_App;
 }
-MTB_REGISTER_APP(calendarClock_App, 0, 0)
+MTB_REGISTER_APP_WITH_UI(calendarClock_App, 0, 0, manifest, ui_api, nullptr)
 //***************************************************************************************************
 void  calendarClock_App_Task(void* dApplication){
   Mtb_Applications *THIS_APP = (Mtb_Applications *)dApplication;
   THIS_APP->mtb_App_Set_EC11_Cb_Fns(randomButtonControl, mtb_Brightness_Control);
-  THIS_APP->mtb_App_Set_Ble_Comm_Fns(clock_Color_Change, get_NTP_Local_Time);
+  THIS_APP->mtb_App_Set_Command_Fns(mtb_Set_Clock_Color, getTimeAgain);
+  mtb_Show_Clock_Colors_On_Page(THIS_APP);
   THIS_APP->mtb_App_Init();
   //**************************************************************************************************************************
 
@@ -239,43 +241,7 @@ if(pre_Day != now->tm_mday  || THIS_APP->elementRefresh){
   mtb_Delete_This_App(THIS_APP);
 }
 
-//**11*********************************************************************************************************************
-void clock_Color_Change(JsonDocument& dCommand){
-  const char *color = NULL;
-  const char *name = dCommand["name"];
-  Clock_Colors clk_Cols;
-
-  mtb_Read_Nvs_Struct("Clock Cols", &clk_Cols, sizeof(Clock_Colors));
-
-  if (strcmp(name, "Hour/Minute") == 0){
-    color = dCommand["value"];
-    clk_Cols.hourMinColour = mtb_Panel_Color32bit_To_Color565(color);
-    }
-    else if (strcmp(name, "Seconds") == 0){
-    color = dCommand["value"];
-    clk_Cols.secColor = mtb_Panel_Color32bit_To_Color565(color);
-    }
-    else if (strcmp(name, "Meridiem") == 0){
-    color = dCommand["value"];
-    clk_Cols.meridiemColor = mtb_Panel_Color32bit_To_Color565(color);
-    }
-    else if (strcmp(name, "Weekday") == 0){
-    color = dCommand["value"];
-    clk_Cols.weekDayColour = mtb_Panel_Color32bit_To_Color565(color);
-    }
-    else if (strcmp(name, "Date") == 0){
-    color = dCommand["value"];
-    clk_Cols.dateColour = mtb_Panel_Color32bit_To_Color565(color);
-    } else color = NULL;
-
-    mtb_Write_Nvs_Struct("Clock Cols", &clk_Cols, sizeof(Clock_Colors));
-    xQueueSend(clock_Update_Q, &clk_Cols, 0);
-}
-//**12*********************************************************************************************************************
-
-
-
-//**13*********************************************************************************************************************
-void get_NTP_Local_Time(JsonDocument& dCommand){
+//****************************************************************************************
+static void getTimeAgain(JsonDocument&){                        // app_command 1. The colours are app_command 0.
   mtb_Launch_This_Service(mtb_Sntp_Time_Sv);
 }

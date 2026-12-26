@@ -225,6 +225,7 @@ class MTB_Audio {
         String openAI_Model;          /**< OpenAI TTS model name (e.g. "tts-1" or "tts-1-hd"). */
         String openAI_Voice;          /**< Voice selection (e.g. "alloy", "echo", "nova", "shimmer"). */
         String openAI_ResponseFormat; /**< Audio format returned by the API (e.g. "mp3", "opus"). */
+        String openAI_Key;            /**< OpenAI API key; set it before calling mtb_Openai_Speech(). */
         String openAI_Speed;          /**< Playback speed factor as a string ("0.25" – "4.0"). */
         /**@}*/
 
