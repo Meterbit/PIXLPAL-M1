@@ -6,7 +6,6 @@ idf_component_register(
                     REQUIRES driver esp_timer meterbit_usb meterbit_system meterbit_graphics meterbit_mqtt ArduinoJson-7xx meterbit_github PicoMQTT arduino-esp32 ebtn meterbit_wifi
                     
 ################    Mtb_Applications START HERE
-                    App_Meterbit_Apple_Notifications
                     App_Meterbit_Aud_Spectrum_Analyzer
                     App_Meterbit_Calendar_Clock
                     App_Meterbit_ChatGPT

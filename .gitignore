@@ -1,6 +1,7 @@
 /components/meterbit_engine/include/my_secret_keys.h
 
 /build/*
+/build_encrypted/
 **/.DS_Store
 #!/build/PIXLPAL-M1.bin
 #!/build/ota_data_initial.bin

@@ -2,6 +2,12 @@
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 #include <WiFiClientSecure.h>
+#include "my_secret_keys.h"
+
+#ifndef POLYGON_API_KEY
+#define POLYGON_API_KEY
+static const char polygon_token[] = "place your Polygon API key here"; // Set yours in my_secret_keys.h
+#endif
 
 static const char TAG[] = "PXP_POLYGON_FX";
 
@@ -36,9 +42,10 @@ void polygonFX_App_Task(void *dApplication){
 
       polygonFX = (PolygonFX_t){
         "EUR/USD",
-        "5VCg1MsJak0eubOx6jJmJVnlmkacVCWj",
+        "",
         60
     };
+    strncpy(polygonFX.apiToken, polygon_token, sizeof(polygonFX.apiToken) - 1);
     
     mtb_Read_Nvs_Struct("polygonFX", &polygonFX, sizeof(PolygonFX_t));
 
@@ -68,7 +75,7 @@ void polygonFX_App_Task(void *dApplication){
                  "https://api.polygon.io/v3/reference/exchange-rates?from=%s&to=%s&apiKey=%s",
                  from, to, polygonFX.apiToken);
 
-        ESP_LOGI(TAG, "Requesting Polygon FX API: %s\n", apiUrl);
+        ESP_LOGI(TAG, "Requesting Polygon FX rate: %s\n", polygonFX.pair); // apiUrl holds the API key, so never log it
 
         http.begin(client, apiUrl);
         int httpCode = http.GET();

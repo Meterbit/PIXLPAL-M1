@@ -1,0 +1,20 @@
+# Extra settings for boards that use flash encryption. The normal build leaves it off.
+#
+# WARNING: the first boot of an encrypted build burns eFuses in the ESP32-S3.
+# In development mode, encryption can be turned off again only once per chip,
+# and JTAG stays disabled. Do not flash it to a board you want unencrypted,
+# above all one where encryption was already turned off: it may then stay on for good.
+#
+# Use this build for a board that is already encrypted. The normal build
+# does not boot on it when flashed over USB, and cannot read its saved settings.
+#
+#   idf.py -B build_encrypted -D SDKCONFIG=build_encrypted/sdkconfig \
+#          -D "SDKCONFIG_DEFAULTS=sdkconfig;sdkconfig.encryption" build
+#
+# "Development" mode still allows reflashing over USB (idf.py encrypted-flash).
+CONFIG_SECURE_FLASH_ENC_ENABLED=y
+CONFIG_SECURE_FLASH_ENCRYPTION_MODE_DEVELOPMENT=y
+CONFIG_SECURE_FLASH_SKIP_WRITE_PROTECTION_CACHE=y
+CONFIG_NVS_ENCRYPTION=y
+CONFIG_NVS_SEC_KEY_PROTECT_USING_FLASH_ENC=y
+# CONFIG_SECURE_FLASH_CHECK_ENC_EN_IN_APP is not set
