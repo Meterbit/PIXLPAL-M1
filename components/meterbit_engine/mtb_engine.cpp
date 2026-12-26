@@ -96,6 +96,16 @@ Mtb_Applications* mtb_Launch_This_App(Mtb_Applications *dApp, Mtb_Action_On_App_
         return dApp;
 }
 
+// A service runs inside this function. Its own function returns first, so that C++ releases
+// everything it still holds (texts, lists, JSON), and only then the task ends.
+static void serviceRunner(void* dService){
+    Mtb_Services* THIS_SERV = (Mtb_Services*)dService;
+    THIS_SERV->service(THIS_SERV);
+    THIS_SERV->service_is_Running = pdFALSE;
+    *(THIS_SERV->serviceT_Handle_ptr) = NULL;                   // Now it can be launched again
+    vTaskDelete(NULL);
+}
+
 void mtb_Launch_This_Service(Mtb_Services* THIS_SERV){
     //ESP_LOGI(TAG, "Attempting to start service: %s\n", THIS_SERV->serviceName);
     BaseType_t result;
@@ -122,7 +132,7 @@ void mtb_Launch_This_Service(Mtb_Services* THIS_SERV){
 
     if(*(THIS_SERV->serviceT_Handle_ptr) == NULL) {  // Prevents the service from being started multiple times
         MTB_SERV_IS_ACTIVE = pdTRUE;
-        result = xTaskCreatePinnedToCore(THIS_SERV->service, THIS_SERV->serviceName, THIS_SERV->stackSize, THIS_SERV, THIS_SERV->servicePriority, THIS_SERV->serviceT_Handle_ptr, THIS_SERV->serviceCore);
+        result = xTaskCreatePinnedToCore(serviceRunner, THIS_SERV->serviceName, THIS_SERV->stackSize, THIS_SERV, THIS_SERV->servicePriority, THIS_SERV->serviceT_Handle_ptr, THIS_SERV->serviceCore);
         //if(result == pdPASS) ESP_LOGI(TAG, "Task %s successfully launched\n", THIS_SERV->serviceName);
         if(result != pdPASS) ESP_LOGE(TAG, "Task %s failed to launch with error code: %d\n", THIS_SERV->serviceName, result);
     }
@@ -231,9 +241,22 @@ void nvsAccessTask(void* dService){
         mtb_Delete_This_Service(THIS_SERV);
 }
 
+// Apps end in the same way as services: see serviceRunner().
+static void endAppTask(Mtb_Applications* dApp){
+    dApp->app_is_Running = pdFALSE;
+    *(dApp->appHandle_ptr) = NULL;                              // From here on, the next app may start
+    vTaskDelete(NULL);
+}
+
+static void appTaskRunner(void* dApplication){
+    Mtb_Applications* dApp = (Mtb_Applications*)dApplication;
+    dApp->application(dApp);
+    endAppTask(dApp);
+}
+
 bool Mtb_Applications::appRunner(){
     // Dynamic task creation
-    if (xTaskCreatePinnedToCore(application, appName, stackSize, this, appPriority, appHandle_ptr, appCore) != pdPASS) {
+    if (xTaskCreatePinnedToCore(appTaskRunner, appName, stackSize, this, appPriority, appHandle_ptr, appCore) != pdPASS) {
         ESP_LOGE(TAG, "Failed to create application task in INTERNAL DRAM: %s\n", appName);
         return false; 
     }
@@ -365,12 +388,7 @@ bool Mtb_Applications::mtb_App_Get_State_Json(String& json, uint32_t& version){
 
 // This function deletes an App task and frees its resources. IMPORTANT:Only call from within a App task.
 void mtb_Delete_This_App(Mtb_Applications* dApp){
-    // UBaseType_t hwm = uxTaskGetStackHighWaterMark(*(dApp->appHandle_ptr));
-    // ESP_LOGW(TAG, "The %s App free stack min so far: %u bytes", dApp->appName, (unsigned)(hwm * sizeof(StackType_t)));
-    dApp->app_is_Running = pdFALSE;
-    *(dApp->appHandle_ptr) = NULL;
-    //ESP_LOGW(TAG, "THIS APPLICATION HAS BEEN DELETED: %s \n", dApp->appName);
-    vTaskDelete(NULL);
+    dApp->app_is_Running = pdFALSE;     // The task ends in appTaskRunner(), after the app's function has returned
 }
 
 // This function deletes a service task and frees its resources. Call from outside the service task.
@@ -386,12 +404,7 @@ Mtb_Applications* mtb_Kill_This_App(Mtb_Applications* dApp){
 
 // This function deletes a service task and frees its resources. IMPORTANT:Only call from within a service task.
 void mtb_Delete_This_Service(Mtb_Services* dService){
-    // UBaseType_t hwm = uxTaskGetStackHighWaterMark(*(dService->serviceT_Handle_ptr));
-    // ESP_LOGW(TAG, "The %s Service Task free stack min so far: %u bytes", dService->serviceName, (unsigned)(hwm * sizeof(StackType_t)));  
-    dService->service_is_Running = pdFALSE;  
-    *(dService->serviceT_Handle_ptr) = NULL;
-    //ESP_LOGI(TAG, "THIS SERVICE HAS BEEN DELETED: %s \n", dService->serviceName);
-    vTaskDelete(NULL);
+    dService->service_is_Running = pdFALSE;     // The task ends in serviceRunner(), after the service's function has returned
 }
 
 // This function deletes a service task and frees its resources. Call from outside the service task.
@@ -476,8 +489,7 @@ void Mtb_Applications::mtb_App_Init(Mtb_Services* pointer_0, Mtb_Services* point
 
     if(actionOnApp == SHOW_PXP_APP_UI){
         mtb_App_Show_Mobile_UI();
-        mtb_Delete_This_App(this);
-        return;
+        endAppTask(this);
     }
 
     currentRunningApp = this;

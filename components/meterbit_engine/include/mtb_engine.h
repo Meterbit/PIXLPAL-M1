@@ -541,7 +541,7 @@ extern void mtb_Resume_This_Service(Mtb_Services* pService);
 extern void mtb_Suspend_This_Service(Mtb_Services* pService);
 
 /**
- * @brief Delete a service task and clear its running flag (called from within the task).
+ * @brief Mark a service as ended. Call it as the last line of the service's own function: the task ends when that returns.
  * @param pService  Pointer to the Mtb_Services descriptor to delete.
  */
 extern void mtb_Delete_This_Service(Mtb_Services *pService);
@@ -553,7 +553,7 @@ extern void mtb_Delete_This_Service(Mtb_Services *pService);
 extern void mtb_Kill_This_Service(Mtb_Services* pService);
 
 /**
- * @brief Delete an application task and clear its running flag (called from within the task).
+ * @brief Mark an app as ended. Call it as the last line of the app's own function: the task ends when that returns.
  * @param pApp  Pointer to the Mtb_Applications descriptor to delete.
  */
 extern void mtb_Delete_This_App(Mtb_Applications *pApp);
