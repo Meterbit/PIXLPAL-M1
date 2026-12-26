@@ -32,6 +32,14 @@ bool mtb_App_Wait_For_Internet(Mtb_Applications* app);
 /** @brief Clear the app's part of the panel and write two centred lines, each up to 21 characters. */
 void mtb_App_Show_Message(Mtb_Applications* app, const char* line1, const char* line2 = "", uint16_t color = YELLOW);
 
+/**
+ * @brief Draw a digit of any size, like those of a digital clock. All digits are equally wide, so nothing jumps when they change.
+ * @param x, y       Top left corner.
+ * @param thickness  Of the lines. Odd numbers look best.
+ * @param digit      '0' to '9'. Anything else, such as ' ', leaves the place empty.
+ */
+void mtb_Draw_Big_Digit(int16_t x, int16_t y, uint8_t width, uint8_t height, uint8_t thickness, char digit, uint16_t color);
+
 /** @brief false for an empty key and for the "place your key here" texts of my_secret_keys.h. */
 bool mtb_Key_Is_Set(const char* key);
 
