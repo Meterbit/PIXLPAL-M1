@@ -1,4 +1,4 @@
-idf_component_register(SRCS "mtb_web.cpp" "mtb_web_auth.cpp" "mtb_web_screen.cpp"
+idf_component_register(SRCS "mtb_web.cpp" "mtb_web_apps.cpp" "mtb_web_auth.cpp" "mtb_web_screen.cpp"
                     INCLUDE_DIRS "include"
                     PRIV_INCLUDE_DIRS "."
                     REQUIRES esp_http_server nvs_flash mbedtls arduino-esp32 ArduinoJson-7xx espressif__qrcode

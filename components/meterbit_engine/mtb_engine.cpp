@@ -60,7 +60,16 @@ uint8_t Mtb_Applications::firmwareOTA_Status = 6;
 uint8_t Mtb_Applications::spiffsOTA_Status = 6;
 Mtb_Action_On_App_t Mtb_Applications::actionOnApp = LAUNCH_PXP_APP;
 
-Mtb_Applications::Mtb_Applications(void (*dApplication)(void *), TaskHandle_t* dAppHandle_ptr, const char* dAppName, Mtb_User_AppID_t applicationID, uint32_t dStackSize, Mtb_Status_Bar_t statusBarType){
+// Keeps the values of the apps' controls out of the scarce internal RAM
+struct PsramAllocator : ArduinoJson::Allocator {
+    void* allocate(size_t size) override { return heap_caps_malloc(size, MALLOC_CAP_SPIRAM); }
+    void deallocate(void* ptr) override { heap_caps_free(ptr); }
+    void* reallocate(void* ptr, size_t size) override { return heap_caps_realloc(ptr, size, MALLOC_CAP_SPIRAM); }
+    static PsramAllocator* instance() { static PsramAllocator allocator; return &allocator; }
+};
+
+Mtb_Applications::Mtb_Applications(void (*dApplication)(void *), TaskHandle_t* dAppHandle_ptr, const char* dAppName, Mtb_User_AppID_t applicationID, uint32_t dStackSize, Mtb_Status_Bar_t statusBarType)
+    : appState(PsramAllocator::instance()), appStateLock(xSemaphoreCreateMutex()) {
     application = dApplication;
     appHandle_ptr = dAppHandle_ptr;
     strcpy(appName, dAppName);
@@ -127,6 +136,10 @@ void mtb_Suspend_This_Service(Mtb_Services* THIS_SERV){
     vTaskSuspend(*(THIS_SERV->serviceT_Handle_ptr));
 }
 
+static void waitUntilStarted(Mtb_Applications* dApp){
+    for(int i = 0; i < 3000 && *(dApp->appHandle_ptr) != NULL && dApp->app_is_Running != pdTRUE; i++) delay(1);
+}
+
 void appLauncherTask(void * dService){
     Mtb_Services *THIS_SERV = (Mtb_Services *)dService;
     Mtb_Applications *appLaunchHolder = nullptr;
@@ -135,7 +148,8 @@ void appLauncherTask(void * dService){
         Mtb_Applications::previousRunningApp = Mtb_Applications::currentRunningApp;
         Mtb_Applications::actionOnPreviousApp(appLaunchHolder->action_On_Prev_App);
     }
-        appLaunchHolder->appRunner();
+        // Let the app start before handling the next launch. Until then it does not count as the running app, so nothing would stop it.
+        if(appLaunchHolder->appRunner()) waitUntilStarted(appLaunchHolder);
     }
     mtb_Delete_This_Service(THIS_SERV);
 }
@@ -165,6 +179,7 @@ void appCyclingTask(void* dService){
             } else continue;
         }
 
+        Mtb_User_AppID_t shownApp = Mtb_Applications::currentRunningApp->appID;     // Stopping the paused apps below changes currentRunningApp
         for(uint8_t i = 0; i < cycling_Apps.appsNoInCycle; i++){
             if (cycling_Apps.appsCycling[i].GenApp != 255 && cycling_Apps.appsCycling[i].SpeApp != 255){
                 appCyclingHolder = mtb_Identify_App_By_ID(cycling_Apps.appsCycling[i], KILL_PXP_APP);
@@ -173,7 +188,7 @@ void appCyclingTask(void* dService){
         }
 
     if(cycling_Apps.appsCycleActive == false){    
-    mtb_Identify_App_By_ID(Mtb_Applications::currentRunningApp->appID, LAUNCH_PXP_APP);
+    mtb_Identify_App_By_ID(shownApp, LAUNCH_PXP_APP);
     mtb_Show_Status_Bar_Icon({"/batIcons/wipe7x7.png", 27, 1});
 }
     mtb_Delete_This_Service(THIS_SERV);
@@ -268,6 +283,7 @@ void Mtb_Applications::appSuspend(Mtb_Applications* dApp){
 }
 
 void Mtb_Applications::appDestroy(Mtb_Applications* dApp){
+    waitUntilStarted(dApp);
 
     if(*(dApp->appHandle_ptr) != NULL && dApp->app_is_Running == pdTRUE){
         dApp->app_is_Running = pdFALSE;
@@ -336,6 +352,15 @@ void Mtb_Applications::mtb_App_Set_Mobile_UI(const char* manifest, const char* u
     appMobile_Manifest = manifest;
     appMobile_UiApi = ui_api;
     appMobile_Data = data;
+}
+
+bool Mtb_Applications::mtb_App_Get_State_Json(String& json, uint32_t& version){
+    if(!lockState(pdMS_TO_TICKS(200))) return false;
+    version = appStateVersion;
+    if(appState.isNull()) json = "{}";
+    else serializeJson(appState, json);
+    unlockState();
+    return true;
 }
 
 // This function deletes an App task and frees its resources. IMPORTANT:Only call from within a App task.
@@ -559,10 +584,48 @@ void Mtb_Applications::mtb_App_Set_Ble_Comm_Fns(bleCom_Parser_Fns_Ptr Fn_0, bleC
     return 0;
 }
 
+//****************************************************************************************
+// The cached pictures of the cycled apps fill the last 80 KB of the struct. Only the part before them is saved.
+static const char CYCLE_KEY[] = "appCycle";
+static const char OLD_CYCLE_KEY[] = "testCycling";     // Older firmware saved the whole struct
+static const size_t CYCLE_SAVED_SIZE = offsetof(Mtb_Apps_To_Cycle_t, app_Frame_Buffers);
+
+void mtb_Save_Cycle_Settings(void){
+    mtb_Write_Nvs_Struct(CYCLE_KEY, &cycling_Apps, CYCLE_SAVED_SIZE);
+}
+
+void mtb_Load_Cycle_Settings(void){
+    bool loaded = false;
+    nvs_handle_t nvs;
+    if(nvs_open("hx_list", NVS_READWRITE, &nvs) == ESP_OK){
+        size_t size = CYCLE_SAVED_SIZE;
+        loaded = nvs_get_blob(nvs, CYCLE_KEY, &cycling_Apps, &size) == ESP_OK && size == CYCLE_SAVED_SIZE;
+        size_t oldSize = 0;
+        if(nvs_get_blob(nvs, OLD_CYCLE_KEY, NULL, &oldSize) == ESP_OK){
+            if(!loaded && oldSize == sizeof(cycling_Apps)){
+                loaded = nvs_get_blob(nvs, OLD_CYCLE_KEY, &cycling_Apps, &oldSize) == ESP_OK;
+                if(loaded) nvs_set_blob(nvs, CYCLE_KEY, &cycling_Apps, CYCLE_SAVED_SIZE);
+            }
+            nvs_erase_key(nvs, OLD_CYCLE_KEY);
+            nvs_commit(nvs);
+        }
+        nvs_close(nvs);
+    }
+    bool valid = loaded && cycling_Apps.appsNoInCycle <= CYCLING_APP_SLOTS && cycling_Apps.appCycleDuration >= 5 && cycling_Apps.appCycleDuration <= 600;
+    if(!valid){
+        const Mtb_User_AppID_t defaults[CYCLING_APP_SLOTS] = {{0,0},{0,1},{0,2},{4,0},{6,1}};
+        cycling_Apps.appsCycleActive = false;
+        cycling_Apps.appsNoInCycle = CYCLING_APP_SLOTS;
+        cycling_Apps.appCycleDuration = 15;
+        memcpy(cycling_Apps.appsCycling, defaults, sizeof(defaults));
+    }
+    if(cycling_Apps.appsNoInCycle == 0) cycling_Apps.appsCycleActive = false;
+    memset(cycling_Apps.app_Frame_Buffers, 0, sizeof(cycling_Apps.app_Frame_Buffers));
+}
 
 Mtb_App_Registry_Entry* mtb_App_Registry_Head = nullptr;
 
-static Mtb_App_Registry_Entry* mtb_Find_Registry_Entry(Mtb_User_AppID_t id) {
+Mtb_App_Registry_Entry* mtb_Find_App(Mtb_User_AppID_t id) {
     for (Mtb_App_Registry_Entry* e = mtb_App_Registry_Head; e; e = e->next) {
         if (e->appID.GenApp == id.GenApp && e->appID.SpeApp == id.SpeApp)
             return e;
@@ -572,7 +635,7 @@ static Mtb_App_Registry_Entry* mtb_Find_Registry_Entry(Mtb_User_AppID_t id) {
 
 Mtb_Applications* mtb_Identify_App_By_ID(Mtb_User_AppID_t dAppID, Mtb_Action_On_App_t action) {
     Mtb_Applications::actionOnApp = action;
-    Mtb_App_Registry_Entry* entry = mtb_Find_Registry_Entry(dAppID);
+    Mtb_App_Registry_Entry* entry = mtb_Find_App(dAppID);
     if (!entry) {
         ESP_LOGE(TAG, "No app registered for ID {%d,%d}", dAppID.GenApp, dAppID.SpeApp);
         return nullptr;

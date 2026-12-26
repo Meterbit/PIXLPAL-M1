@@ -14,6 +14,8 @@
  *   POST /api/forget       Unpair every browser
  *   POST /api/restart      Restart the M1
  *
+ * The addresses for apps are in mtb_web_apps.cpp.
+ *
  * Every request except the first two carries the X-Pixlpal-Token header. A
  * browser that has no token yet sends "none". Another website open in the same browser cannot add that header
  * to its requests, so it cannot control the M1.
@@ -34,14 +36,16 @@
 #include "mtb_nvs.h"
 #include "mtb_system.h"
 #include "mtb_text_scroll.h"
+#include "mtb_web_apps.h"
 #include "mtb_web_auth.h"
+#include "mtb_web_http.h"
 #include "mtb_web_screen.h"
 #include "mtb_wifi.h"
 
 static const char* TAG = "MTB_WEB";
 static const char HOSTNAME[] = "pixlpal";
 static const char NVS_SPACE[] = "mtb_web";
-static const size_t MAX_BODY = 1024;
+static const size_t MAX_BODY = 4096;
 static const int MIN_BRIGHTNESS = 5, MAX_BRIGHTNESS = 255;
 
 extern const uint8_t pageStart[]  asm("_binary_index_html_gz_start");
@@ -84,7 +88,7 @@ static bool readToken(httpd_req_t* req, char* token, size_t size) {
     return httpd_req_get_hdr_value_str(req, "X-Pixlpal-Token", token, size) == ESP_OK;
 }
 
-static bool isAllowed(httpd_req_t* req) {
+bool isAllowed(httpd_req_t* req) {
     char token[MTB_WEB_TOKEN_LEN + 1];
     if(!readToken(req, token, sizeof(token))) return false;
     if(!fromHotspot(req)) return mtb_Web_Auth_Check(token);
@@ -92,12 +96,12 @@ static bool isAllowed(httpd_req_t* req) {
     return true;
 }
 
-static void setCommonHeaders(httpd_req_t* req) {
+void setCommonHeaders(httpd_req_t* req) {
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
 }
 
-static esp_err_t sendJson(httpd_req_t* req, const JsonDocument& doc, const char* status = "200 OK") {
+esp_err_t sendJson(httpd_req_t* req, const JsonDocument& doc, const char* status) {
     String body;
     serializeJson(doc, body);
     httpd_resp_set_status(req, status);
@@ -106,34 +110,34 @@ static esp_err_t sendJson(httpd_req_t* req, const JsonDocument& doc, const char*
     return httpd_resp_send(req, body.c_str(), body.length());
 }
 
-static esp_err_t sendOk(httpd_req_t* req) {
+esp_err_t sendOk(httpd_req_t* req) {
     JsonDocument doc;
     doc["ok"] = true;
     return sendJson(req, doc);
 }
 
-static esp_err_t sendError(httpd_req_t* req, const char* status, const char* message) {
+esp_err_t sendError(httpd_req_t* req, const char* status, const char* message) {
     JsonDocument doc;
     doc["error"] = message;
     return sendJson(req, doc, status);
 }
 
-static esp_err_t sendNotAllowed(httpd_req_t* req) { return sendError(req, "401 Unauthorized", "This browser is not paired."); }
+esp_err_t sendNotAllowed(httpd_req_t* req) { return sendError(req, "401 Unauthorized", "This browser is not paired."); }
 
-// Reads the JSON body. On failure it has already sent the answer.
-static bool readBody(httpd_req_t* req, JsonDocument& doc) {
+bool readBody(httpd_req_t* req, JsonDocument& doc) {
     if(req->content_len == 0 || req->content_len > MAX_BODY){
         sendError(req, "400 Bad Request", "The request is empty or too long.");
         return false;
     }
-    char body[MAX_BODY + 1];
+    static char* body = (char*)heap_caps_malloc(MAX_BODY, MALLOC_CAP_SPIRAM);    // The server handles one request at a time
+    if(!body) return false;
     size_t got = 0;
     while(got < req->content_len){
         int n = httpd_req_recv(req, body + got, req->content_len - got);
+        if(n == HTTPD_SOCK_ERR_TIMEOUT) sendError(req, "408 Request Timeout", "The request took too long to arrive. Try again.");
         if(n <= 0) return false;
         got += n;
     }
-    body[got] = 0;
     if(deserializeJson(doc, (const char*)body, got) || !doc.is<JsonObject>()){
         sendError(req, "400 Bad Request", "The request is not valid JSON.");
         return false;
@@ -243,6 +247,7 @@ static esp_err_t getState(httpd_req_t* req) {
         wifi["ip"] = WiFi.localIP().toString();
         wifi["rssi"] = WiFi.RSSI();
     }
+    mtb_Web_Apps_Add_State(doc);
     return sendJson(req, doc);
 }
 
@@ -341,7 +346,7 @@ static esp_err_t postWifi(httpd_req_t* req) {
 }
 
 //****************************************************************************************
-static void addHandler(const char* path, httpd_method_t method, esp_err_t (*handler)(httpd_req_t*)) {
+void addHandler(const char* path, httpd_method_t method, esp_err_t (*handler)(httpd_req_t*)) {
     httpd_uri_t uri = {};
     uri.uri = path;
     uri.method = method;
@@ -358,11 +363,12 @@ void mtb_Web_Init(void) {
         nvs_close(nvs);
     }
     mtb_Web_Auth_Init();
+    mtb_Web_Apps_Init();
 
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.stack_size = 6144;
     config.max_open_sockets = 5;
-    config.max_uri_handlers = 16;
+    config.max_uri_handlers = 24;
     config.lru_purge_enable = true;
     config.task_priority = 3;
     if(httpd_start(&server, &config) != ESP_OK){
@@ -380,6 +386,7 @@ void mtb_Web_Init(void) {
     addHandler("/api/restart", HTTP_POST, postRestart);
     addHandler("/api/wifi/scan", HTTP_GET, getScan);
     addHandler("/api/wifi", HTTP_POST, postWifi);
+    mtb_Web_Apps_Add_Handlers();
     httpd_register_err_handler(server, HTTPD_404_NOT_FOUND, handleNotFound);
 }
 
@@ -387,7 +394,8 @@ void mtb_Web_Loop(void) {
     static bool announced = false;
     uint32_t now = millis();
 
-    mtb_Web_Screen_Loop();
+    if(!mtb_Web_Apps_Busy()) mtb_Web_Screen_Loop();
+    mtb_Web_Apps_Loop();
 
     if(!announced && WiFi.status() == WL_CONNECTED){
         announced = true;

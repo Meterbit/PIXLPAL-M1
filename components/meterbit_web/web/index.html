@@ -30,7 +30,7 @@ p { margin: 0 0 .75rem; }
 .bad { color: var(--bad); } .good { color: var(--good); }
 label { display: block; font-weight: 600; margin-bottom: .3rem; }
 input, select, button { font: inherit; color: inherit; }
-input[type=text], input[type=password], select {
+input[type=text], input[type=password], input[type=number], select {
   width: 100%; min-height: 44px; padding: .5rem .7rem; background: var(--page); border: 1px solid var(--line); border-radius: 8px;
 }
 input[type=range] { width: 100%; height: 32px; accent-color: var(--accent); }
@@ -39,13 +39,27 @@ button.main { background: var(--accent); border-color: var(--accent); color: var
 button:disabled { opacity: .5; cursor: default; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .field { margin-bottom: 1.1rem; } .field:last-child { margin-bottom: 0; }
-.row { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; } .row > input { flex: 1; width: auto; min-width: 9rem; }
+.row { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; } .row > input:not([type=color]) { flex: 1; width: auto; min-width: 9rem; }
 .between { display: flex; justify-content: space-between; align-items: baseline; }
 .check { font-weight: 400; display: flex; align-items: center; gap: .5rem; min-height: 44px; }
 #networks { list-style: none; margin: 0 0 .75rem; padding: 0; border: 1px solid var(--line); border-radius: 8px; max-height: 19rem; overflow-y: auto; }
 #networks li + li { border-top: 1px solid var(--line); }
 #networks button { width: 100%; border: 0; border-radius: 0; text-align: left; display: flex; justify-content: space-between; gap: 1rem; }
 #networks span:first-child { overflow-wrap: anywhere; }
+input[type=color] { width: 4rem; height: 44px; padding: 3px; background: var(--page); border: 1px solid var(--line); border-radius: 8px; flex: none; }
+input[type=checkbox], input[type=radio] { width: 1.25rem; height: 1.25rem; accent-color: var(--accent); flex: none; margin: 0; }
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0; } fieldset:disabled { opacity: .55; }
+legend { padding: 0; font-weight: 600; margin-bottom: .3rem; }
+a { color: var(--accent); }
+nav { display: flex; gap: .5rem; margin-bottom: 1rem; }
+nav button { flex: 1; } nav button[aria-current] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+.list { list-style: none; margin: 0; padding: 0; } .list.field { margin-bottom: 1.1rem; }
+.list li + li { border-top: 1px solid var(--line); }
+.list button { width: 100%; border: 0; border-radius: 0; padding: .6rem 0; text-align: left; display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.colorRow { display: flex; justify-content: space-between; align-items: center; gap: 1rem; min-height: 52px; font-weight: 400; margin: 0; }
+.switchRow { display: flex; justify-content: space-between; align-items: center; gap: 1rem; min-height: 44px; margin: 0; }
+.pre { white-space: pre-line; overflow-wrap: anywhere; }
+#toast { position: fixed; left: 50%; bottom: 1.5rem; transform: translateX(-50%); max-width: 90vw; background: var(--text); color: var(--page); padding: .6rem 1.1rem; border-radius: 8px; }
 #pin { font-size: 1.6rem; letter-spacing: .3em; text-align: center; }
 #lost { position: sticky; top: 0; background: var(--bad); color: var(--page); padding: .5rem 1rem; text-align: center; }
 </style>
@@ -70,6 +84,45 @@ button:disabled { opacity: .5; cursor: default; }
   </section>
 
   <div id="app" hidden>
+  <nav aria-label="Pages"><button id="appsTab">Apps</button><button id="settingsTab">Settings</button></nav>
+
+  <div id="appsPage" hidden>
+    <div id="appList">
+      <section>
+        <h2>Apps</h2>
+        <p id="appsError" class="bad" role="alert" hidden></p>
+        <ul class="list" id="apps"></ul>
+      </section>
+      <section>
+        <h2>Change apps automatically</h2>
+        <p class="soft">The M1 shows the apps you choose one after another. Choose up to 5, in the order you want them.</p>
+        <form id="cycleForm">
+          <ul class="list field" id="cycleApps"></ul>
+          <div class="field">
+            <label for="cycleSeconds">Seconds for each app</label>
+            <input type="number" id="cycleSeconds" min="5" max="600" step="1" required>
+          </div>
+          <label class="switchRow"><span>Change apps automatically</span><input type="checkbox" id="cycleActive"></label>
+          <p id="cycleResult" role="status" class="soft"></p>
+          <button class="main" id="cycleSave">Save</button>
+        </form>
+      </section>
+    </div>
+    <div id="appView" hidden>
+      <section>
+        <button id="appBack">All apps</button>
+        <h2 id="appName" style="margin-top:1rem" tabindex="-1"></h2>
+        <p id="appAbout" class="pre"></p>
+        <p id="appBy" class="soft"></p>
+        <p id="appProblem" class="bad pre" role="alert" hidden></p>
+        <button class="main" id="appLaunch">Show on the panel</button>
+        <p id="appStatus" role="status" class="soft" style="margin:.75rem 0 0"></p>
+      </section>
+      <fieldset id="controls" aria-label="App controls"></fieldset>
+    </div>
+  </div>
+
+  <div id="settingsPage" hidden>
     <section>
       <h2>Wi-Fi</h2>
       <p id="wifiNow"></p>
@@ -115,7 +168,9 @@ button:disabled { opacity: .5; cursor: default; }
       <div class="row"><button id="restart">Restart</button><button id="forget">Unpair all browsers</button></div>
     </section>
   </div>
+  </div>
 </main>
+<div id="toast" role="status" hidden></div>
 
 <script>
 "use strict";
@@ -154,6 +209,8 @@ async function start() {
     if (!hello.allowed) return;
     await refresh();
     loadZones();
+    if (!apps.length) await loadApps();
+    showPage();
     if (onHotspot && !state.wifi.connected && state.wifi.join !== "connecting") openWifi();
     poll();
   } catch (error) {
@@ -218,7 +275,426 @@ async function refresh() {
   $("about").textContent = `Firmware ${state.version}. Running for ${hours} h ${minutes} min. Free memory ${Math.round(state.freeRam / 1024)} KB (lowest ${Math.round(state.minFreeRam / 1024)} KB).`;
   showJoin();
   showZone();
+  showCycle();
+  showRunning();
 }
+
+// ---- Pages. The address holds the page (#apps, #settings, #app/11/0), so Back works.
+function showPage() {
+  if ($("app").hidden) return;
+  const setUp = state.wifi.hotspot && !state.wifi.connected;
+  const place = location.hash.slice(1) || (setUp ? "settings" : "apps");
+  const settings = place === "settings";
+  $("settingsPage").hidden = !settings;
+  $("appsPage").hidden = settings;
+  $("settingsTab").ariaCurrent = settings ? "page" : null;
+  $("appsTab").ariaCurrent = !settings ? "page" : null;
+  const app = place.startsWith("app/") && apps.find(app => app.id === place.slice(4));
+  $("appList").hidden = !!app;
+  $("appView").hidden = !app;
+  if (app) openApp(app); else open = null;
+}
+window.onhashchange = () => { showPage(); scrollTo(0, 0); };
+$("appsTab").onclick = $("appBack").onclick = () => { location.hash = "apps"; };
+$("settingsTab").onclick = () => { location.hash = "settings"; };
+
+let toastTimer;
+function toast(text) {
+  $("toast").textContent = text;
+  $("toast").hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $("toast").hidden = true; }, 3000);
+}
+
+// Makes an element: make("p", { className: "soft" }, "text", otherElement)
+function make(tag, properties, ...children) {
+  const element = Object.assign(document.createElement(tag), properties);
+  element.append(...children);
+  return element;
+}
+
+// ---- Apps
+let apps = [];
+async function loadApps() {
+  $("appsError").hidden = true;
+  try { apps = (await api("/api/apps")).apps.sort((a, b) => a.name.localeCompare(b.name)); }
+  catch (error) { $("appsError").textContent = explain(error); $("appsError").hidden = false; return; }
+  $("apps").replaceChildren(...apps.map(app => {
+    const button = make("button", { onclick: () => { location.hash = "app/" + app.id; } }, make("span", {}, app.name), make("span", { className: "soft" }));
+    app.badge = button.lastChild;
+    return make("li", {}, button);
+  }));
+  fillCycle();
+  showRunning();
+}
+
+let open = null;    // The app on the page: { app, widgets, version, waited }
+
+function openApp(app) {
+  if (open && open.app === app) return;
+  const mine = open = { app, widgets: [], toasts: [], version: null, waited: false };
+  $("appName").textContent = app.name;
+  $("appAbout").textContent = app.about || "";
+  $("appBy").textContent = [app.author && "By " + app.author, app.version && "version " + app.version].filter(Boolean).join(", ");
+  problem(app.problem || "");
+  $("controls").replaceChildren();
+  if (app.controls) loadControls(mine);
+  else $("controls").append(make("section", {}, make("p", { className: "soft", style: "margin:0" }, "This app has no controls yet.")));
+  showRunning();
+}
+
+function problem(text) {
+  $("appProblem").textContent = text;
+  $("appProblem").hidden = !text;
+}
+
+// Mistakes in an app's JSON are shown to its author instead of leaving an empty page
+async function readAppJson(path, what) {
+  const answer = await fetch(path, { headers: { "X-Pixlpal-Token": token }, cache: "no-store" });
+  const text = await answer.text();
+  if (!answer.ok) throw new Error(`Could not load the app's ${what}.`);
+  try { return JSON.parse(text); }
+  catch (error) { throw new Error(`The app's ${what} is not valid JSON: ${error.message}`); }
+}
+
+async function loadControls(mine) {
+  let ui, data;
+  try {
+    ui = await readAppJson("/api/app/ui?id=" + mine.app.id, "description of its controls");
+    data = await readAppJson("/api/app/data?id=" + mine.app.id, "lists");
+    if (!Array.isArray(ui.widgets)) throw new Error('The app\'s description of its controls needs a "widgets" list.');
+  } catch (error) {
+    if (open === mine) problem(error.message);
+    return;
+  }
+  if (open !== mine) return;
+  mine.toasts = ui.toasts || [];
+  mine.datasets = data.datasets || {};
+  const problems = [];
+  ui.widgets.forEach((json, index) => {
+    try {
+      if (!widgets[json.type]) throw new Error(`there is no control of type "${json.type}"`);
+      const widget = { json, app: mine, busyUntil: 0 };
+      const element = widgets[json.type](widget);
+      $("controls").append(make("section", {}, element));
+      mine.widgets.push(widget);
+    } catch (error) { problems.push(`Control ${index + 1}${json && json.title ? ` (${json.title})` : ""}: ${error.message}.`); }
+  });
+  if (problems.length) problem(problems.join("\n"));
+  showRunning();
+}
+
+let launching = null;
+$("appLaunch").onclick = async () => {
+  const app = open.app;
+  launching = app.id;
+  showRunning();
+  try {
+    await api("/api/app/launch", { id: app.id });
+    await refresh();
+    for (let tries = 0; state.starting === app.id && tries < 60; tries++) {
+      await new Promise(done => setTimeout(done, 500));
+      await refresh().catch(() => {});
+    }
+    if (state.app !== app.id && !state.changing) toast(`${app.name} did not start.`);
+  } catch (error) { toast(explain(error)); }
+  launching = null;
+  showRunning();
+};
+
+function showRunning() {
+  if (!state) return;
+  for (const app of apps) app.badge.textContent = state.app === app.id ? "On the panel" : "";
+  if (!open) return;
+  const running = state.app === open.app.id, starting = launching === open.app.id || state.starting === open.app.id;
+  $("controls").disabled = !running;
+  $("appLaunch").disabled = starting || (running && !state.cycle.active);
+  $("appLaunch").textContent = starting ? "Starting…" : running && !state.cycle.active ? "On the panel now" : "Show on the panel";
+  $("appStatus").textContent = running && !state.cycle.active ? ""
+    : (state.cycle.active ? "The M1 is changing apps automatically. Showing this app turns that off. " : "")
+    + (!running && open.app.controls ? "The controls work while the app is on the panel." : "");
+  if (running) loadValues(open);
+}
+
+// Get the values again only when the app says they changed
+async function loadValues(mine) {
+  if (mine.loading || !mine.widgets.length || mine.version === state.appVersion) return;
+  mine.loading = true;
+  try {
+    const answer = await api("/api/app/state?id=" + mine.app.id);
+    mine.values = answer.state;
+    mine.version = answer.version;
+  } catch (error) {}
+  mine.loading = false;
+}
+setInterval(() => {
+  if (!open || !open.values) return;
+  for (const widget of open.widgets) {
+    const value = widget.json.state && open.values[widget.json.state];
+    if (value === undefined || value === null || !widget.show || widget.shown === open.values || Date.now() < widget.busyUntil) continue;
+    widget.show(value);
+    widget.shown = open.values;
+  }
+}, 250);
+
+// ---- Controls. Each function builds one, and may set widget.show(value) to follow the app's value.
+async function send(widget, command, values, quiet) {
+  widget.busyUntil = Date.now() + 2500;      // Keep what the person chose until the app has had time to answer
+  widget.shown = null;
+  const message = { app_command: command.app_command, ...values };
+  try {
+    await api("/api/app/command", { id: widget.app.app.id, command: message });
+    const note = widget.app.toasts.find(toast => toast.when && toast.when.app_command === command.app_command);
+    if (!quiet) toast(note ? note.text : "Sent");
+    return true;
+  } catch (error) {
+    widget.busyUntil = 0;                    // Go back to the app's own value
+    toast(explain(error));
+    return false;
+  }
+}
+
+function need(command, count) {
+  if (!command || !Number.isInteger(command.app_command)) throw new Error('its "command" needs an "app_command" number');
+  if ((command.args || []).length < count) throw new Error(`its "command" needs ${count === 1 ? "a name" : count + " names"} in "args"`);
+  return command;
+}
+const sendOne = (widget, value) => send(widget, widget.json.command, { [widget.json.command.args[0]]: value });
+
+const toHexInput = text => "#" + (/([0-9a-f]{6})$/i.exec(text || "") || [0, "ffffff"])[1].toLowerCase();
+const fromHexInput = text => "0xFF" + text.slice(1).toUpperCase();
+
+function choices(widget) {
+  const list = widget.json.options || widget.app.datasets[widget.json.dataset];
+  if (!Array.isArray(list)) throw new Error(widget.json.dataset ? `the app's data has no list called "${widget.json.dataset}"` : 'it needs "options" or a "dataset"');
+  return list.map(item => typeof item === "object" ? { name: String(item.name ?? item.label ?? item.value), value: item.value } : { name: String(item), value: item });
+}
+
+let nextId = 0;
+const newId = () => "w" + nextId++;
+const titled = (json, ...children) => make("fieldset", {}, make("legend", {}, json.title || ""), ...children);
+
+const widgets = {
+  colorList(widget) {
+    const { json } = widget, change = json.onChange || {}, inputs = {};
+    const command = need(change.command, 0), template = change.args || {};
+    if (!Object.keys(template).length) throw new Error('its "onChange" needs "args"');
+    const rows = json.items.map((item, index) => {
+      const input = inputs[item.id] = make("input", { type: "color", value: toHexInput(item.default) });
+      input.onchange = () => {
+        const words = { "item.id": item.id, "item.label": item.label, "item.index": index, "color.hexAARRGGBB": fromHexInput(input.value) };
+        const values = {};
+        for (const [name, text] of Object.entries(template)) {
+          const whole = /^\{([\w.]+)\}$/.exec(text);
+          values[name] = whole && whole[1] in words ? words[whole[1]] : String(text).replace(/\{([\w.]+)\}/g, (all, word) => word in words ? words[word] : all);
+        }
+        send(widget, command, values);
+      };
+      return make("label", { className: "colorRow" }, make("span", {}, item.label), input);
+    });
+    widget.show = value => { for (const id in inputs) if (value[id]) inputs[id].value = toHexInput(value[id]); };
+    return titled(json, ...rows);
+  },
+
+  borderButton(widget) {
+    const command = need(widget.json.command, 0);
+    return make("button", { type: "button", style: "width:100%", onclick: () => send(widget, command, widget.json.values || {}) }, widget.json.label || widget.json.title || "Go");
+  },
+
+  textColorField(widget) {
+    const { json } = widget, command = need(json.command, 2), id = newId();
+    const text = make("input", { type: "text", id, value: json.defaultText || "", maxLength: json.maxLength || 100 });
+    const color = make("input", { type: "color", value: toHexInput(json.defaultColor), ariaLabel: (json.title || "Text") + " color" });
+    let edited = false;
+    text.oninput = color.oninput = () => { edited = true; };
+    widget.show = value => {
+      if (edited) return;
+      if (value.text !== undefined) text.value = value.text;
+      if (value.color) color.value = toHexInput(value.color);
+    };
+    const form = make("form", {}, make("label", { htmlFor: id }, json.title || ""), make("div", { className: "row" }, text, color, make("button", {}, "Save")));
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (await send(widget, command, { [command.args[0]]: text.value, [command.args[1]]: fromHexInput(color.value) })) edited = false;
+    };
+    return form;
+  },
+
+  switch(widget) {
+    const { json } = widget;
+    need(json.command, 1);
+    const input = make("input", { type: "checkbox", checked: !!json.default });
+    input.setAttribute("role", "switch");
+    input.onchange = () => sendOne(widget, input.checked);
+    widget.show = value => { input.checked = !!value; };
+    return make("label", { className: "switchRow" }, make("span", {}, json.title || ""), input);
+  },
+
+  slider(widget) {
+    const { json } = widget, id = newId();
+    need(json.command, 1);
+    const input = make("input", { type: "range", id });
+    input.min = json.min ?? 0; input.max = json.max ?? 100; input.step = json.step ?? 1; input.value = json.default ?? json.min ?? 0;
+    const number = make("span", { className: "soft" }), suffix = json.suffix ? (/^\w/.test(json.suffix) ? " " : "") + json.suffix : "";
+    const label = () => { number.textContent = input.value + suffix; };
+    input.oninput = () => { widget.busyUntil = Date.now() + 2500; label(); };
+    input.onchange = () => sendOne(widget, +input.value);
+    widget.show = value => { input.value = value; label(); };
+    label();
+    return make("div", {}, make("div", { className: "between" }, make("label", { htmlFor: id }, json.title || ""), number), input);
+  },
+
+  textField(widget) {
+    const { json } = widget, id = newId(), secret = !!json.obscureText;
+    need(json.command, 1);
+    const input = make("input", { type: secret ? "password" : "text", id, value: secret ? "" : json.default || "", placeholder: json.emptyHint || "", maxLength: json.maxLength || 500, required: secret, autocomplete: "off", spellcheck: false });
+    input.setAttribute("autocapitalize", "none");
+    let edited = false;
+    input.oninput = () => { edited = true; };
+    widget.show = value => {
+      if (secret) input.placeholder = (value ? json.filledHint : json.emptyHint) || "";    // The value of a secret is never shown
+      else if (!edited) input.value = value;
+    };
+    const form = make("form", {}, make("label", { htmlFor: id }, json.title || ""), make("div", { className: "row" }, input, make("button", {}, "Save")));
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (!await sendOne(widget, input.value)) return;
+      edited = false;
+      if (secret) { input.value = ""; input.placeholder = json.filledHint || ""; }
+    };
+    return form;
+  },
+
+  radioGroup(widget) {
+    const { json } = widget, name = newId(), items = choices(widget);
+    need(json.command, 1);
+    const inputs = items.map(item => make("input", { type: "radio", name, checked: item.value === json.default, onchange: () => sendOne(widget, item.value) }));
+    widget.show = value => items.forEach((item, index) => { inputs[index].checked = item.value === value; });
+    return titled(json, ...items.map((item, index) => make("label", { className: "check" }, inputs[index], item.name)));
+  },
+
+  dropDownTextField(widget) {
+    const { json } = widget, id = newId(), items = choices(widget);
+    need(json.command, 1);
+    const select = make("select", { id }, ...items.map((item, index) => new Option(item.name, index)));
+    const choose = value => { select.selectedIndex = items.findIndex(item => item.value === value); };
+    choose(json.defaultValue ?? json.default);
+    select.onchange = () => sendOne(widget, items[select.selectedIndex].value);
+    widget.show = choose;
+    return make("div", {}, make("label", { htmlFor: id }, json.title || ""), select);
+  },
+
+  dropDownList(widget) {
+    const { json } = widget, items = choices(widget), tap = json.itemTapCommand && need(json.itemTapCommand, 1);
+    if (json.command) need(json.command, 1);
+    if (!tap && !json.command) throw new Error('it needs a "command" or an "itemTapCommand"');
+    let chosen = json.command ? (json.default || []) : items.map(item => item.value);
+    const list = make("ul", { className: "list" }), editor = make("div", { hidden: true }), box = titled(json, list);
+    const nameOf = value => (items.find(item => item.value === value) || { name: String(value) }).name;
+    const draw = () => list.replaceChildren(...(chosen.length ? chosen.map(value => make("li", {}, tap
+      ? make("button", { type: "button", onclick: () => send(widget, tap, { [tap.args[0]]: value }) }, nameOf(value), make("span", { className: "soft" }, "Show"))
+      : make("div", { style: "padding:.6rem 0" }, nameOf(value))))
+      : [make("li", { className: "soft" }, "Nothing chosen.")]));
+    draw();
+    if (json.command) {
+      const toggle = make("button", { type: "button", style: "margin-top:.6rem" }, json.buttonLabel || "Change");
+      const close = () => { editor.hidden = true; toggle.hidden = false; };
+      toggle.onclick = () => {
+        let picked = [...chosen];
+        const save = make("button", { type: "button", className: "main" }, "Save"), cancel = make("button", { type: "button", onclick: close }, "Cancel");
+        save.onclick = async () => { if (await sendOne(widget, picked)) { chosen = picked; draw(); close(); } };
+        editor.replaceChildren(...items.map(item => {
+          const input = make("input", { type: "checkbox", checked: picked.includes(item.value) });
+          input.onchange = () => { picked = input.checked ? [...picked, item.value] : picked.filter(value => value !== item.value); };
+          return make("label", { className: "check" }, input, item.name);
+        }), make("div", { className: "row" }, save, cancel));
+        editor.hidden = false;
+        toggle.hidden = true;
+      };
+      box.append(editor, toggle);
+      widget.show = value => { if (Array.isArray(value)) { chosen = value; draw(); } };
+    }
+    return box;
+  },
+
+  writeup(widget) {
+    const { json } = widget, body = make("p", { className: "pre", style: "margin:0" }, json.body || "");
+    widget.show = value => { body.textContent = value; };
+    return make("div", {}, make("h2", {}, json.title || ""), body);
+  },
+
+  richTextBlock(widget) {
+    const { json } = widget, out = make("div", {}, make("h2", {}, json.title || ""));
+    let list = null;
+    const fill = (element, block) => {
+      for (const span of block.spans || [{ text: block.text || "" }]) {
+        const safe = /^https?:\/\//i.test(span.link || "");
+        element.append(safe ? make("a", { href: span.link, target: "_blank", rel: "noopener noreferrer" }, span.text || span.link) : span.text || "");
+      }
+      return element;
+    };
+    for (const block of json.blocks || []) {
+      if (block.type === "bullet") { if (!list) out.append(list = make("ul", { style: "margin:0 0 .75rem;padding-left:1.3rem" })); list.append(fill(make("li"), block)); continue; }
+      list = null;
+      if (block.type !== "paragraph" && block.type !== "note") throw new Error(`there is no text block of type "${block.type}"`);
+      out.append(fill(make("p", { className: block.type === "note" ? "soft pre" : "pre" }), block));
+    }
+    return out;
+  }
+};
+
+// ---- Changing apps automatically
+let cycleChosen = [], cycleEdited = false;
+const CYCLE_MAX = 5;
+
+function fillCycle() {
+  $("cycleApps").replaceChildren(...apps.map(app => {
+    app.tick = make("input", { type: "checkbox", onchange: () => {
+      cycleChosen = app.tick.checked ? [...cycleChosen, app.id] : cycleChosen.filter(id => id !== app.id);
+      cycleEdited = true;
+      showChosen();
+    } });
+    app.place = make("span", { className: "soft", style: "margin-left:auto" });
+    return make("li", {}, make("label", { className: "check", style: "margin:0" }, app.tick, app.name, app.place));
+  }));
+  showCycle();
+}
+function showChosen() {
+  for (const app of apps) {
+    const place = cycleChosen.indexOf(app.id);
+    app.tick.checked = place >= 0;
+    app.tick.disabled = place < 0 && cycleChosen.length >= CYCLE_MAX;
+    app.place.textContent = place >= 0 ? place + 1 : "";
+  }
+}
+function showCycle() {
+  if (!state || !apps.length || cycleEdited) return;
+  cycleChosen = [...state.cycle.apps];
+  $("cycleSeconds").value = state.cycle.seconds;
+  $("cycleActive").checked = state.cycle.active;
+  showChosen();
+}
+$("cycleSeconds").oninput = $("cycleActive").onchange = () => { cycleEdited = true; };
+$("cycleForm").onsubmit = async event => {
+  event.preventDefault();
+  $("cycleSave").disabled = true;
+  try {
+    await api("/api/cycle", { active: $("cycleActive").checked, seconds: +$("cycleSeconds").value, apps: cycleChosen });
+    for (let tries = 0; tries < 40; tries++) {      // Until it is done, the M1 still gives the old settings
+      await new Promise(done => setTimeout(done, 300));
+      if (!(await api("/api/state")).changing) break;
+    }
+    cycleEdited = false;
+    $("cycleResult").className = "soft";
+    $("cycleResult").textContent = "Saved.";
+    setTimeout(() => { $("cycleResult").textContent = ""; }, 3000);
+    await refresh();
+  } catch (error) {
+    $("cycleResult").className = "bad";
+    $("cycleResult").textContent = explain(error);
+  }
+  $("cycleSave").disabled = false;
+};
 
 // ---- Wi-Fi
 function openWifi() {

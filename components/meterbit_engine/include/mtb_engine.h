@@ -30,6 +30,7 @@
 #include "button.h"
 #include "Arduino.h"
 #include <ArduinoJson.h>
+#include <atomic>
 #include "mtb_nvs.h"
 #include "mtb_graphics.h"
 #include <cstddef>
@@ -281,7 +282,7 @@ public:
     }
 };
 
-/** @brief Function pointer type for BLE application-channel JSON command handlers. */
+/** @brief Handles one command from the app's controls on the web page. The JSON holds the command's arguments. */
 using bleCom_Parser_Fns_Ptr = void (*)(JsonDocument&);
 
 /**
@@ -307,9 +308,9 @@ public:
     Mtb_User_AppID_t appID;        /**< Two-part app identity used by BLE routing and the carousel. */
     Mtb_Status_Bar_t appStatusBarType; /**< Status-bar overlay type displayed while this app is active. */
 
-    const char* appMobile_Manifest; /**< JSON string describing the companion app's UI layout. */
-    const char* appMobile_UiApi;    /**< JSON string describing the companion app's API endpoints. */
-    const char* appMobile_Data;     /**< Optional JSON data payload sent to the companion app on launch. */
+    const char* appMobile_Manifest = nullptr; /**< JSON text with the app's name, description, author and version. */
+    const char* appMobile_UiApi = nullptr;    /**< JSON text describing the app's controls on the web page. */
+    const char* appMobile_Data = nullptr;     /**< Optional JSON text with the lists that the controls offer. */
 
     Mtb_Services* appServices[10] = {nullptr}; /**< Array of up to 10 services started/stopped with this app. */
     void (*mtb_App_EncoderFn_ptr)(rotary_encoder_rotation_t) = encoderDoNothing; /**< Encoder callback active while this app runs. */
@@ -376,7 +377,52 @@ public:
     void mtb_App_Set_Mobile_UI(const char* manifest, const char* ui_api, const char* data = nullptr);
 
     /**
-     * @brief Register up to 12 BLE application-channel command handler functions.
+     * @brief Set the functions that handle commands from the app's controls on the web page.
+     *
+     * The first function handles "app_command": 0, the second handles 1, and so on, up to 12.
+     * Call this before mtb_App_Init().
+     */
+    template <typename... Fns>
+    void mtb_App_Set_Command_Fns(Fns... handlers) { mtb_App_Set_Ble_Comm_Fns(handlers...); }
+
+    /**
+     * @brief Tell the web page the current value of a control.
+     *
+     * A control whose JSON has "state": "speed" shows the value set with mtb_App_Set_State("speed", ...).
+     * Call it when the app starts and each time the value changes, for example when the knob is turned.
+     * Safe to call from any task.
+     *
+     * @param key    The control's "state" name.
+     * @param value  Number, bool, text, or a JsonDocument for lists.
+     */
+    template <typename T>
+    void mtb_App_Set_State(const char* key, const T& value) {
+        if(!lockState(portMAX_DELAY)) return;
+        appState[key] = value;
+        appStateVersion++;
+        unlockState();
+    }
+
+    /** @brief The same for one item of a control that holds several values, such as one colour of a colorList. */
+    template <typename T>
+    void mtb_App_Set_State(const char* key, const char* item, const T& value) {
+        if(!lockState(portMAX_DELAY)) return;
+        appState[key][item] = value;
+        appStateVersion++;
+        unlockState();
+    }
+
+    /**
+     * @brief Write all the values as JSON.
+     * @return false if they are in use, which can last if the app was paused while changing them.
+     */
+    bool mtb_App_Get_State_Json(String& json, uint32_t& version);
+
+    /** @brief A number that changes each time a value changes. */
+    uint32_t mtb_App_State_Version() const { return appStateVersion; }
+
+    /**
+     * @brief Register up to 12 command handlers. Older name of mtb_App_Set_Command_Fns().
      * @param Fn_0  Handler for command index 0 (mandatory).
      * @param Fn_1 … Fn_11  Optional handlers for command indices 1–11.
      */
@@ -408,6 +454,14 @@ public:
      * @param statusBarType  Status-bar overlay type for this app.
      */
     Mtb_Applications(void (*dApplication)(void *), TaskHandle_t* dAppHandle_ptr, const char* dAppName, Mtb_User_AppID_t applicationID, uint32_t dStackSize, Mtb_Status_Bar_t statusBarType);
+
+private:
+    bool lockState(TickType_t wait) { return xSemaphoreTake(appStateLock, wait) == pdTRUE; }
+    void unlockState() { xSemaphoreGive(appStateLock); }
+
+    JsonDocument appState;                    /**< Values shown by the app's controls, in PSRAM. */
+    SemaphoreHandle_t appStateLock;           /**< One per app, so a paused app cannot hold up another. */
+    std::atomic<uint32_t> appStateVersion{0};
 };
 
 /**
@@ -533,6 +587,12 @@ extern uint8_t mtb_Add_App_To_Cycle_App_List(Mtb_User_AppID_t appID);
  */
 extern uint8_t mtb_Remove_App_From_Cycle_App_List(Mtb_User_AppID_t appID);
 
+/** @brief Load which apps to cycle through, or the defaults if nothing valid is saved. */
+extern void mtb_Load_Cycle_Settings(void);
+
+/** @brief Save which apps to cycle through, without their cached pictures. */
+extern void mtb_Save_Cycle_Settings(void);
+
 /* ---- Status-bar service task functions ---- */
 extern TaskHandle_t statusBarClock_H;           /**< Task handle for the status-bar clock service. */
 extern void mtb_StatusBar_Clock_Task(void*);    /**< FreeRTOS task: updates the HH:MM clock in the status bar every second. */
@@ -551,7 +611,15 @@ struct Mtb_App_Registry_Entry {
     Mtb_Applications*         (*getRaw)();      /**< Returns the PSRAM pointer without allocating. */
     Mtb_Applications*         (*getInstance)(); /**< Allocates and returns the singleton on first call. */
     Mtb_App_Registry_Entry*   next;             /**< Next entry in the singly-linked registry list. */
+    const char*               codeName;         /**< Name of the app's variable, shown if there is no manifest. */
+    const char*               manifest;         /**< JSON text with the app's name and description, or nullptr. */
+    const char*               uiApi;            /**< JSON text describing the app's controls, or nullptr. */
+    const char*               uiData;           /**< JSON text with the lists that the controls offer, or nullptr. */
 };
+
+/** @brief Find a registered app without starting it. Returns nullptr if there is none with this ID. */
+extern Mtb_App_Registry_Entry* mtb_Find_App(Mtb_User_AppID_t id);
+
 extern Mtb_App_Registry_Entry* mtb_App_Registry_Head; /**< Head of the global app registry linked list (NULL-terminated). */
 
 /**
@@ -577,10 +645,23 @@ struct Mtb_App_AutoRegister {
  * @param genApp   Generic (category) app index for the app ID.
  * @param speApp   Specific app index within the category.
  */
-#define MTB_REGISTER_APP(appName, genApp, speApp)                             \
+#define MTB_REGISTER_APP(appName, genApp, speApp) MTB_REGISTER_APP_WITH_UI(appName, genApp, speApp, nullptr, nullptr, nullptr)
+
+/**
+ * @brief Register an app that has controls on the web page.
+ *
+ * The page can then show the app's name and controls before the app has ever been started.
+ * App_Example_Design_Mobile_UI shows every kind of control.
+ *
+ * @param manifestJson  Name, description, author and version.
+ * @param uiJson        The controls, or nullptr.
+ * @param dataJson      The lists that the controls offer, or nullptr.
+ */
+#define MTB_REGISTER_APP_WITH_UI(appName, genApp, speApp, manifestJson, uiJson, dataJson) \
     static Mtb_Applications* appName##_getRaw()      { return appName; }      \
     static Mtb_App_Registry_Entry appName##_reg_entry = {                     \
-        {genApp, speApp}, appName##_getRaw, appName##_GetInstance, nullptr    \
+        {genApp, speApp}, appName##_getRaw, appName##_GetInstance, nullptr,   \
+        #appName, manifestJson, uiJson, dataJson                              \
     };                                                                        \
     static Mtb_App_AutoRegister appName##_registrar(&appName##_reg_entry);
 
