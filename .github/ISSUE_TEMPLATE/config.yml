@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Question or idea
+    url: https://github.com/Meterbit/PIXLPAL-M1/discussions
+    about: Ask for help or talk about an idea.
+  - name: Security problem
+    url: https://github.com/Meterbit/PIXLPAL-M1/blob/main/SECURITY.md
+    about: Please report it privately.
