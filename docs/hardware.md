@@ -1,6 +1,6 @@
 # The Pixlpal-M1's hardware
 
-This page is for people who want to build, repair or change an M1. The [schematic](../Pixlpal%20Schematic%20-%20BOM%20-%20Enclosure%20files/Pixlpal_M1_Schematic.pdf) (revision 9.0) is the reference. If this page and the schematic differ, please open an issue.
+This page is for people who want to build, repair or change an M1. The [schematic](../Pixlpal%20Schematic%20-%20BOM%20-%20Enclosure%20files/Pixlpal_M1_Schematic.pdf) (revision 9.0) is the reference. It has one known error: [the name of the microcontroller module](#the-microcontroller). If you find another difference between this page and the schematic, please open an issue.
 
 ## Files
 
@@ -18,9 +18,9 @@ The folder has no circuit board layout, so to make a board you need to draw one 
 
 ## The microcontroller
 
-The firmware is set up for an ESP32-S3 with **16 MB of quad flash and 8 MB of octal PSRAM (N16R8)**, for example the ESP32-S3-WROOM-1-N16R8.
+The M1 uses an ESP32-S3 with **16 MB of quad flash and 8 MB of octal PSRAM (N16R8)**, for example the ESP32-S3-WROOM-1-N16R8. The firmware is set up for it.
 
-The schematic names an ESP32-S3-WROOM-2-N32R8V. That module has octal flash, which needs other flash settings in `sdkconfig`. This project has not been tested with it.
+**Do not order the module named in the schematic.** Revision 9.0 says ESP32-S3-WROOM-2-N32R8V, which is wrong. That module has octal flash, which needs other flash settings in `sdkconfig`, and this project has not been tested with it.
 
 ## Parts
 
@@ -28,7 +28,7 @@ Taken from the schematic.
 
 | Reference | Quantity | Part |
 |---|---|---|
-| U1 | 1 | ESP32-S3 module. See above |
+| U1 | 1 | ESP32-S3 module, N16R8, for example ESP32-S3-WROOM-1-N16R8. Not the one named in the schematic |
 | – | 1 | RGB LED matrix panel, 128×64, HUB75E |
 | J1 | 1 | Female header 2×8, 2.54 mm, for the panel's data |
 | CN3 | 1 | VH3.96 connector, 4 pins, for 5 V and ground |
