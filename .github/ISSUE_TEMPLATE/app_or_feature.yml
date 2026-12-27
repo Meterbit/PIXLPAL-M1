@@ -1,0 +1,21 @@
+name: New app or feature
+description: Suggest something that Pixlpal should do.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What should it do, and for whom is it useful?
+    validations:
+      required: true
+  - type: input
+    id: service
+    attributes:
+      label: Which web service does it need, if any?
+      description: A link, and whether it needs a key or costs money.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Help
+      options:
+        - label: I would like to build this myself.
