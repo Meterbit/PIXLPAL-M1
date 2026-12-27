@@ -1,6 +1,6 @@
 # The Pixlpal-M1's hardware
 
-This page is for people who want to build, repair or change an M1. The [schematic](../Pixlpal%20Schematic%20-%20BOM%20-%20Enclosure%20files/Pixlpal_M1_Schematic.pdf) (revision 9.0) is the reference. The parts list and the board layout differ from it in [two places](#differences-between-the-files). If you find another difference, please open an issue.
+This page is for people who want to build, repair or change an M1. The [schematic](../Pixlpal%20Schematic%20-%20BOM%20-%20Enclosure%20files/Pixlpal_M1_Schematic.pdf) (revision 9.0) is the reference. Some labels inside the board layout file are [out of date](#old-labels-in-the-layout). If you find another difference, please open an issue.
 
 ## Files
 
@@ -8,6 +8,7 @@ They are in [Pixlpal Schematic - BOM - Enclosure files](../Pixlpal%20Schematic%2
 
 | File | Contents |
 |---|---|
+| `Pixlpal_M1_Editable_Schematic.json` | The schematic, as an editable EasyEDA Standard file |
 | `Pixlpal_M1_Schematic.pdf` | The schematic, best for printing and zooming |
 | `Pixlpal-M1 Schematic.png` | The same as a picture |
 | `PIXLPAL_M1_BOM.csv` | The parts list, with manufacturer and supplier part numbers. Separated by tabs, in UTF-16: open it in a spreadsheet program, as GitHub can't show it |
@@ -16,20 +17,23 @@ They are in [Pixlpal Schematic - BOM - Enclosure files](../Pixlpal%20Schematic%2
 | `Pixlpal-M1 3D printed Edges.step` | The edges of the enclosure, for a 3D printer |
 | `LICENSE` | The licence of the hardware files |
 
-To change the board, open the layout in the Standard edition of [EasyEDA](https://easyeda.com). To have it made, export the Gerber files from there. Read the [differences between the files](#differences-between-the-files) before you order parts.
+To change the board, open the schematic and the layout in the Standard edition of [EasyEDA](https://easyeda.com). To have it made, export the Gerber files from there. Order parts from `PIXLPAL_M1_BOM.csv`, not from a list exported from the layout: see [old labels in the layout](#old-labels-in-the-layout).
 
 ## The microcontroller
 
 The M1 uses an ESP32-S3 with **16 MB of quad flash and 8 MB of octal PSRAM (N16R8)**, for example the ESP32-S3-WROOM-1-N16R8. The firmware is set up for it.
 
-**Do not order the module named in the parts list.** `PIXLPAL_M1_BOM.csv` and the board layout say ESP32-S3-WROOM-2-N32R8V (LCSC C3021270), which is wrong. That module has octal flash, which needs other flash settings in `sdkconfig`, and this project has not been tested with it.
+**Do not order the ESP32-S3-WROOM-2-N32R8V (LCSC C3021270)**, which some labels in the EasyEDA files still name. That module has octal flash, which needs other flash settings in `sdkconfig`, and this project has not been tested with it.
 
-## Differences between the files
+## Old labels in the layout
 
-| Part | Schematic | Parts list and board layout | Use |
-|---|---|---|---|
-| U1 | ESP32-S3-WROOM-1-N16R8V | ESP32-S3-WROOM-2-N32R8V | An N16R8 module, see [above](#the-microcontroller) |
-| R1, R2, R3 (status LED) | 91 Ω, 91 Ω, 150 Ω | 1 kΩ | The schematic is the reference |
+These labels don't change the copper or the footprints, but they do end up in a parts list exported from EasyEDA.
+
+| Part | Label in the board layout | Correct part |
+|---|---|---|
+| U1 | ESP32-S3-WROOM-2-N32R8V | An N16R8 module, see [above](#the-microcontroller). The editable schematic shows the right name but still has the old order code in the part's properties |
+| R1, R2 | 1 kΩ | 91 Ω |
+| R3 | 1 kΩ | 150 Ω |
 
 ## Parts
 
@@ -37,7 +41,7 @@ Taken from the schematic.
 
 | Reference | Quantity | Part |
 |---|---|---|
-| U1 | 1 | ESP32-S3 module, N16R8, for example ESP32-S3-WROOM-1-N16R8. Not the one named in the parts list |
+| U1 | 1 | ESP32-S3 module, N16R8, for example ESP32-S3-WROOM-1-N16R8 |
 | – | 1 | RGB LED matrix panel, 128×64, HUB75E |
 | J1 | 1 | Female header 2×8, 2.54 mm, for the panel's data |
 | CN3 | 1 | VH3.96 connector, 4 pins, for 5 V and ground |
