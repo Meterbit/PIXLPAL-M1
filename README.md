@@ -135,7 +135,7 @@ New to FreeRTOS? Tutorials 1 to 8 of [this video series by Digi-Key](https://www
 
 ## Hardware
 
-[docs/hardware.md](docs/hardware.md) has the parts list, every pin and a description of the files for the enclosure. The files are in [Pixlpal Schematic - BOM - Enclosure files](Pixlpal%20Schematic%20-%20BOM%20-%20Enclosure%20files).
+[docs/hardware.md](docs/hardware.md) has the parts, every pin and a description of the design files: the schematic, the parts list, the circuit board layout and the enclosure. The files are in [Pixlpal Schematic - BOM - Enclosure files](Pixlpal%20Schematic%20-%20BOM%20-%20Enclosure%20files).
 
 <p align="center">
   <a href="Pixlpal%20Schematic%20-%20BOM%20-%20Enclosure%20files/Pixlpal_M1_Schematic.pdf"><img src="Pixlpal%20Schematic%20-%20BOM%20-%20Enclosure%20files/Pixlpal-M1%20Schematic.png" alt="Pixlpal-M1 Schematic.png"></a>

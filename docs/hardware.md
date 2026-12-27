@@ -1,6 +1,6 @@
 # The Pixlpal-M1's hardware
 
-This page is for people who want to build, repair or change an M1. The [schematic](../Pixlpal%20Schematic%20-%20BOM%20-%20Enclosure%20files/Pixlpal_M1_Schematic.pdf) (revision 9.0) is the reference. It has one known error: [the name of the microcontroller module](#the-microcontroller). If you find another difference between this page and the schematic, please open an issue.
+This page is for people who want to build, repair or change an M1. The [schematic](../Pixlpal%20Schematic%20-%20BOM%20-%20Enclosure%20files/Pixlpal_M1_Schematic.pdf) (revision 9.0) is the reference. The parts list and the board layout differ from it in [two places](#differences-between-the-files). If you find another difference, please open an issue.
 
 ## Files
 
@@ -10,17 +10,26 @@ They are in [Pixlpal Schematic - BOM - Enclosure files](../Pixlpal%20Schematic%2
 |---|---|
 | `Pixlpal_M1_Schematic.pdf` | The schematic, best for printing and zooming |
 | `Pixlpal-M1 Schematic.png` | The same as a picture |
+| `PIXLPAL_M1_BOM.csv` | The parts list, with manufacturer and supplier part numbers. Separated by tabs, in UTF-16: open it in a spreadsheet program, as GitHub can't show it |
+| `PIXLPAL_M1_PCB_LAYOUT.json` | The circuit board layout, as an editable EasyEDA Standard file: two layers, about 102 × 43 mm |
 | `PIXLPAL-M1 ACRYLIC SHEETS (LIGHTBURN).zip` | Laser cutting files for LightBurn (`.lbrn2`): front and back frame, sides, top, bottom and leg stands |
 | `Pixlpal-M1 3D printed Edges.step` | The edges of the enclosure, for a 3D printer |
 | `LICENSE` | The licence of the hardware files |
 
-The folder has no circuit board layout, so to make a board you need to draw one from the schematic.
+To change the board, open the layout in the Standard edition of [EasyEDA](https://easyeda.com). To have it made, export the Gerber files from there. Read the [differences between the files](#differences-between-the-files) before you order parts.
 
 ## The microcontroller
 
 The M1 uses an ESP32-S3 with **16 MB of quad flash and 8 MB of octal PSRAM (N16R8)**, for example the ESP32-S3-WROOM-1-N16R8. The firmware is set up for it.
 
-**Do not order the module named in the schematic.** Revision 9.0 says ESP32-S3-WROOM-2-N32R8V, which is wrong. That module has octal flash, which needs other flash settings in `sdkconfig`, and this project has not been tested with it.
+**Do not order the module named in the parts list.** `PIXLPAL_M1_BOM.csv` and the board layout say ESP32-S3-WROOM-2-N32R8V (LCSC C3021270), which is wrong. That module has octal flash, which needs other flash settings in `sdkconfig`, and this project has not been tested with it.
+
+## Differences between the files
+
+| Part | Schematic | Parts list and board layout | Use |
+|---|---|---|---|
+| U1 | ESP32-S3-WROOM-1-N16R8V | ESP32-S3-WROOM-2-N32R8V | An N16R8 module, see [above](#the-microcontroller) |
+| R1, R2, R3 (status LED) | 91 Ω, 91 Ω, 150 Ω | 1 kΩ | The schematic is the reference |
 
 ## Parts
 
@@ -28,7 +37,7 @@ Taken from the schematic.
 
 | Reference | Quantity | Part |
 |---|---|---|
-| U1 | 1 | ESP32-S3 module, N16R8, for example ESP32-S3-WROOM-1-N16R8. Not the one named in the schematic |
+| U1 | 1 | ESP32-S3 module, N16R8, for example ESP32-S3-WROOM-1-N16R8. Not the one named in the parts list |
 | – | 1 | RGB LED matrix panel, 128×64, HUB75E |
 | J1 | 1 | Female header 2×8, 2.54 mm, for the panel's data |
 | CN3 | 1 | VH3.96 connector, 4 pins, for 5 V and ground |
@@ -41,7 +50,7 @@ Taken from the schematic.
 | SW2 | 1 | Rotary encoder with button PEC11R-4015F-S0024 |
 | U2 | 1 | Push button 6×6×5 mm, for reset |
 | LED1 | 1 | RGB LED, 5 mm, common anode |
-| BZ11 | 1 | Active buzzer TMB12A03 |
+| BZ1 | 1 | Active buzzer TMB12A03 |
 | Q3 | 1 | Transistor S8050 |
 | D1 | 1 | Diode 1N4148W |
 | P1 | 1 | Female header 1×6, 2.54 mm, for serial programming |
