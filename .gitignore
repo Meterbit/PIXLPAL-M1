@@ -6,3 +6,9 @@
 #!/build/PIXLPAL-M1.bin
 #!/build/ota_data_initial.bin
 #!/build/spiffs.bin
+
+# Personal editor and tool settings, and the backup ESP-IDF writes
+/.claude/
+/.vscode/settings.json
+/.vscode/c_cpp_properties.json
+/sdkconfig.old

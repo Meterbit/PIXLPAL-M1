@@ -1,8 +1,8 @@
 # PIXLPAL – A Project by [Meterbit Cybernetics](https://meterbitcyb.com)
 
 ## Overview
-Pixlpal is a smart AIoT desktop companion featuring an interactive 128×64 RGB LED matrix display.  
-The **Pixlpal-M1** firmware is built on the **ESP-IDF** framework, combining ESP-IDF components, Arduino libraries, and custom applications for the ESP32-S3 SoC.  
+The **Pixlpal-M1** is the open-source Pixlpal, open to the core: a Smart LED display with an interactive 128×64 RGB LED matrix.  
+Its firmware is built on the **ESP-IDF** framework, combining ESP-IDF components, Arduino libraries, and custom applications for the ESP32-S3 SoC.  
 
 Each application runs as a standalone **FreeRTOS** task and can be started and controlled from a web page that the Pixlpal itself hosts, on any phone or computer in the same Wi-Fi.  
 The firmware demonstrates how to build network-enabled visual applications such as clocks, news, stock and crypto prices, live football, internet radio and a voice assistant.
