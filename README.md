@@ -149,16 +149,6 @@ Bug reports, new apps, corrections and ideas are all welcome. [CONTRIBUTING.md](
 
 ---
 
-## Support Pixlpal Project
-
-We’re excited to officially announce that the Pixlpal AIoT Display has launched on Crowd Supply!
-
-Pixlpal is now live on the crowdfunding platform, and you can support the project by becoming a backer. If you’d like to be part of this journey and help bring Pixlpal to more homes, workspaces, and maker communities, simply visit the campaign page here:
-
-👉 https://www.crowdsupply.com/meterbit-cybernetics/pixlpal
-
-Thank you for your support and for being part of the Pixlpal story! 🚀
-
 ## Licenses
 
 - **Firmware:** our own code is under the [LGPL v3.0](LICENSE), which adds permissions to the [GPL v3.0](COPYING).
